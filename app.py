@@ -1,0 +1,134 @@
+from uuid import uuid4
+from copy import deepcopy
+
+import streamlit as st
+
+from analysis_backend import analyze_conversation, load_sample, match_document
+from ocr_backend import read_image
+from storage import load_card, save_card
+
+
+st.set_page_config(page_title="진료실에 가져가는 한 장", layout="centered")
+st.title("진료실에 가져가는 한 장")
+live = st.sidebar.radio("분석 방식", ["샘플 데모", "실제 모델"]) == "실제 모델"
+st.caption("실제 모델 분석" if live else "샘플 데모 · 고정된 가상 사례")
+sample = load_sample()
+
+if "card" not in st.session_state:
+    st.session_state.card = load_card()
+
+
+def persist(card):
+    save_card(card)
+    st.session_state.card = card
+    st.rerun()
+
+
+card = deepcopy(st.session_state.card)
+if card and st.sidebar.checkbox("현재 카드 대신 새 상담을 작성합니다"):
+    card = None
+if card is None:
+    if st.button("가상 상담 불러오기"):
+        st.session_state.conversation = sample["conversation"]
+    conversation = st.text_area("상담 기록", key="conversation", height=230)
+    if st.button("진료 준비 카드 만들기", type="primary"):
+        try:
+            with st.spinner("상담을 정리하고 있습니다"):
+                memo, questions = analyze_conversation(conversation, live=live)
+        except Exception as error:
+            st.error(str(error))
+        else:
+            persist({
+                "id": str(uuid4()), "conversation": conversation,
+                "memo": memo, "document": None,
+                "questions": [
+                    {"id": str(uuid4()), "text": question, "evidence": None, "confirmed": False}
+                    for question in questions
+                ],
+            })
+else:
+    with st.expander("가져온 상담 원문"):
+        st.text(card["conversation"])
+    st.subheader("진료실에서 말할 내용")
+    with st.form("memo"):
+        memo = st.text_area("말하기 메모", value=card["memo"])
+        if st.form_submit_button("메모 저장"):
+            if memo.strip():
+                card["memo"] = memo.strip()
+                persist(card)
+            st.error("메모를 입력해 주세요.")
+
+    st.subheader("의료진에게 물어볼 질문")
+    for question in card["questions"]:
+        with st.container(border=True):
+            st.write(question["text"])
+            status = "미해결"
+            if question["evidence"]:
+                status = "사용자 확인 완료" if question["confirmed"] else "문서에 근거 있음"
+                with st.expander("근거 원문 보기"):
+                    st.text(question["evidence"])
+                    if question.get("explanation"):
+                        st.write(question["explanation"])
+                label = "확인 취소" if question["confirmed"] else "확인 완료로 표시"
+                if st.button(label, key="confirm_" + question["id"]):
+                    question["confirmed"] = not question["confirmed"]
+                    persist(card)
+            st.caption(status)
+            with st.form("edit_" + question["id"]):
+                edited = st.text_input("질문 수정", value=question["text"])
+                if st.form_submit_button("질문 저장"):
+                    if edited.strip():
+                        if edited.strip() != question["text"]:
+                            question.update(text=edited.strip(), evidence=None, confirmed=False, explanation=None)
+                        persist(card)
+                    st.error("질문을 입력해 주세요.")
+
+    with st.form("new_question", clear_on_submit=True):
+        new_question = st.text_input("다음 진료에서 물어볼 질문 추가")
+        if st.form_submit_button("추가"):
+            if new_question.strip():
+                card["questions"].append({
+                    "id": str(uuid4()), "text": new_question.strip(),
+                    "evidence": None, "confirmed": False,
+                })
+                persist(card)
+            st.error("질문을 입력해 주세요.")
+
+    st.subheader("진료 후 문서")
+    if live:
+        upload = st.file_uploader("진료 안내문 사진", type=["png", "jpg", "jpeg"])
+        if upload:
+            st.image(upload, caption="OCR 결과와 원본을 대조해 주세요.")
+            if st.button("사진에서 글자 읽기"):
+                try:
+                    with st.spinner("OCR 최초 실행에는 모델 다운로드 시간이 필요합니다"):
+                        st.session_state.document_draft = read_image(upload.getvalue())
+                except Exception as error:
+                    st.error(f"OCR 처리 실패 · {error}")
+        document = st.text_area("문서 내용 확인 및 수정", key="document_draft", height=180)
+        if st.button("이 문서로 질문 분석 및 저장", type="primary"):
+            try:
+                with st.spinner("질문의 근거를 확인하고 있습니다"):
+                    answers = match_document(document, card["questions"])
+            except Exception as error:
+                st.error(f"문서 분석 실패 · {error}")
+            else:
+                card["document"] = document
+                for question in card["questions"]:
+                    answer = answers.get(question["id"])
+                    question.update(
+                        evidence=answer.evidence if answer else None,
+                        explanation=answer.explanation if answer else None,
+                        confirmed=False,
+                    )
+                persist(card)
+    if card["document"]:
+        st.text(card["document"])
+    if not live and st.button("가상 안내문 불러오기 · 질문 연결"):
+        card["document"] = sample["document"]
+        for question in card["questions"]:
+            question.update(evidence=None, explanation=None, confirmed=False)
+            if question["text"] == sample["questions"][0]:
+                question["evidence"] = sample["evidence"]
+        persist(card)
+    st.caption("샘플 질문과 정확히 일치하는 재방문 질문에 준비된 근거가 연결됩니다.")
