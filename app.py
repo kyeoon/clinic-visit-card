@@ -106,6 +106,37 @@ st.markdown(
         width: 100%;
         flex: 0 0 auto;
     }
+    [data-testid="stAppViewContainer"], [data-testid="stMain"], .main { background: #FFFFFF; }
+    .stMainBlockContainer, [data-testid="stMain"] .block-container, .main .block-container {
+        background: #FCFBF8;
+        min-height: 100vh;
+    }
+    [role="tablist"] { display: flex !important; width: 100%; gap: .35rem; padding: .3rem; background: #EDF3EF; border-radius: .7rem; }
+    [role="tablist"] [role="tab"] {
+        flex: 1 1 0 !important;
+        min-width: 0;
+        justify-content: center;
+        padding: .7rem .25rem;
+        min-height: 3rem;
+        background: #F0F3ED;
+        border-radius: .5rem;
+    }
+    [role="tablist"] [role="tab"][aria-selected="true"] {
+        background: #326653;
+        color: #FFFFFF;
+        font-weight: 700;
+    }
+    [data-testid="stExpander"] summary { padding: .25rem .15rem !important; min-height: 2rem; }
+    [data-testid="stVerticalBlock"]:has(> :is(.element-container, .stElementContainer) [data-testid="stExpander"]) {
+        gap: .65rem;
+    }
+    :is(.element-container, .stElementContainer):has(.title-edit-marker) { display: none; }
+    :is(.element-container, .stElementContainer):has(.title-edit-marker)
+        + :is(.element-container, .stElementContainer) button {
+        background: transparent;
+        border-color: transparent;
+        color: #326653;
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -174,24 +205,34 @@ def render_question(card, question, *, completed_group=False):
             f'<p class="question-text">{escape(question["text"])}</p>',
             unsafe_allow_html=True,
         )
-        st.caption("해결 완료" if question.get("resolved") else "확인할 질문")
+        st.caption("확인 완료" if question.get("resolved") else "확인할 질문")
         if question["evidence"]:
             st.caption("문서 근거 확인 완료" if question["confirmed"] else "문서 근거 있음")
             with (st.container() if completed_group else st.expander("근거 원문 보기")):
                 st.text(question["evidence"])
                 if question.get("explanation"):
                     st.write(question["explanation"])
-            label = "확인 취소" if question["confirmed"] else "확인 완료로 표시"
-            if st.button(label, key="confirm_" + question["id"]):
-                question["confirmed"] = not question["confirmed"]
+        if question.get("resolved"):
+            if question.get("answer_note"):
+                st.caption("진료 때 들은 답")
+                st.text(question["answer_note"])
+            if st.button("확인 완료 취소", key="reopen_" + question["id"]):
+                question.update(resolved=False, confirmed=False)
                 persist(card)
-        if editor_button("답변 메모 및 질문 수정", "question_" + question["id"]):
+        elif editor_button("확인 완료로 표시", "complete_" + question["id"]):
             with st.form("answer_" + question["id"]):
-                answer_note = st.text_area("진료 때 들은 답 메모", key="answer_note_" + question["id"], value=question.get("answer_note", ""), help="사용자가 직접 작성한 기록입니다. 의료 문서 원문과 구분하여 보관합니다.")
-                resolved = st.checkbox("해결 완료", key="resolved_" + question["id"], value=question.get("resolved", False))
-                if st.form_submit_button("답변 메모와 상태 저장"):
-                    question.update(answer_note=answer_note.strip(), resolved=resolved)
+                answer_note = st.text_area(
+                    "진료 때 들은 답 메모 (선택)", key="answer_note_" + question["id"],
+                    value=question.get("answer_note", ""),
+                )
+                if st.form_submit_button("확인 완료"):
+                    question.update(
+                        answer_note=answer_note.strip(), resolved=True,
+                        confirmed=bool(question.get("evidence")),
+                    )
                     persist(card)
+            st.button("취소", key="cancel_complete_" + question["id"], on_click=close_editor)
+        if editor_button("질문 수정", "question_" + question["id"]):
             with st.form("edit_" + question["id"]):
                 edited = st.text_input("질문 수정", key="edit_text_" + question["id"], value=question["text"])
                 if st.form_submit_button("질문 저장"):
@@ -254,22 +295,23 @@ if card is None:
             })
 else:
     st.subheader(card.get("title", "저장된 진료 카드"))
-    if editor_button("카드 이름 수정", "title_" + card["id"]):
-        with st.form("title_" + card["id"]):
-            edited_title = st.text_input("카드 이름", value=card.get("title", "진료 카드"))
-            if st.form_submit_button("이름 저장"):
-                if edited_title.strip():
-                    card["title"] = edited_title.strip()
-                    persist(card)
-                st.error("카드 이름을 입력해 주세요.")
-        st.button("취소", key="cancel_title", on_click=close_editor)
-    st.download_button("카드 내보내기 · 인쇄용 HTML", export_html(card), file_name="clinic-card-" + card["id"][:8] + ".html", mime="text/html")
-    st.caption("다운로드한 파일을 브라우저에서 열면 인쇄하거나 PDF로 저장할 수 있습니다.")
-    if has_memo_instruction_echo(card["memo"]):
-        st.warning("저장된 메모에 증상 대신 분석 안내 문구가 들어 있습니다. 상담 원문을 다시 분석해 주세요.")
-        st.button("저장된 상담으로 카드 다시 만들기", on_click=open_saved_conversation, args=(card,))
     visit_tab, document_tab = st.tabs(["진료 카드", "진료 후 문서"])
     with visit_tab:
+        st.markdown('<span class="title-edit-marker"></span>', unsafe_allow_html=True)
+        if editor_button("카드 이름 수정", "title_" + card["id"]):
+            with st.form("title_" + card["id"]):
+                edited_title = st.text_input("카드 이름", value=card.get("title", "진료 카드"))
+                if st.form_submit_button("이름 저장"):
+                    if edited_title.strip():
+                        card["title"] = edited_title.strip()
+                        persist(card)
+                    st.error("카드 이름을 입력해 주세요.")
+            st.button("취소", key="cancel_title", on_click=close_editor)
+        st.download_button("카드 내보내기 · 인쇄용 HTML", export_html(card), file_name="clinic-card-" + card["id"][:8] + ".html", mime="text/html")
+        st.caption("다운로드한 파일을 브라우저에서 열면 인쇄하거나 PDF로 저장할 수 있습니다.")
+        if has_memo_instruction_echo(card["memo"]):
+            st.warning("저장된 메모에 증상 대신 분석 안내 문구가 들어 있습니다. 상담 원문을 다시 분석해 주세요.")
+            st.button("저장된 상담으로 카드 다시 만들기", on_click=open_saved_conversation, args=(card,))
         with st.expander("가져온 상담 원문"):
             st.text(card["conversation"])
         st.subheader("진료실에서 말할 내용")
@@ -309,7 +351,7 @@ else:
                 st.error("질문을 입력해 주세요.")
 
         if resolved:
-            with st.expander(f"해결 완료 질문 ({len(resolved)})"):
+            with st.expander(f"확인 완료 질문 ({len(resolved)})"):
                 for question in resolved:
                     render_question(card, question, completed_group=True)
     with document_tab:
