@@ -43,7 +43,25 @@ class ConversationTests(unittest.TestCase):
             memo, questions = analyze_conversation(WRIST, live=True)
         self.assertIn('손목', memo)
         self.assertEqual(questions, [])
-        self.assertEqual(infer.call_args_list[0].args[1], {'turns': conversation_turns(WRIST)})
+        self.assertEqual(infer.call_args_list[0].args[1], {
+            'turns': conversation_turns(WRIST), 'patient_turn_ids': [1, 3, 5]})
+
+    def test_ai_source_is_repaired_once_and_reviewed(self):
+        invalid = CardResult(memo_items=[item('추가 확인 필요', 4, '가만히 있을 때는 전혀 아프지 않아?')], questions=[])
+        corrected = CardResult(memo_items=[item('지난주부터 오른쪽 손목이 너무 아파.')], questions=[])
+        with patch('analysis_backend.infer', side_effect=[
+            invalid, corrected, CardReview(valid=True, issues=[])
+        ]) as infer:
+            self.assertEqual(analyze_conversation(WRIST, live=True)[1], [])
+        self.assertEqual(infer.call_count, 3)
+        self.assertIn('AI 발화', infer.call_args_list[1].args[1]['validation_error'])
+
+    def test_failed_repair_is_not_accepted_or_retried(self):
+        invalid = CardResult(memo_items=[item('추가 확인 필요', 4, '가만히 있을 때는 전혀 아프지 않아?')], questions=[])
+        with patch('analysis_backend.infer', side_effect=[invalid, invalid]) as infer:
+            with self.assertRaisesRegex(ValueError, 'AI 발화'):
+                analyze_conversation(WRIST, live=True)
+        self.assertEqual(infer.call_count, 2)
 
     def test_ai_question_cannot_be_evidence(self):
         result = CardResult(memo_items=[item('지난주부터 오른쪽 손목이 너무 아파.')],

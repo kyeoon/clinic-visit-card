@@ -155,6 +155,8 @@ def analyze_conversation(conversation, live=False):
             "patient는 환자의 직접 발화이고 assistant는 이전 AI의 질문/설명입니다. "
             "AI 발화는 짧은 답변, 지시어, 번호 없는 답변의 의미를 해석하는 문맥으로만 사용하세요. "
             "AI의 진단 추측, 조언, 답하지 않은 질문은 환자의 사실이나 질문이 아닙니다. "
+            "patient_turn_ids에 있는 번호만 patient_quotes에 사용할 수 있습니다. "
+            "환자가 답하지 않은 AI 질문을 '추가 확인 필요' 메모로 만들지 마세요. "
             "memo_items에는 진료실에서 말할 실제 경험을 주제별 짧은 항목으로 작성하세요. "
             "상담에 맞는 항목 제목과 내용을 한 줄에 작성하세요(예: 통증 강도: 10점 만점에 5점). "
             "같은 사실은 한 번만 쓰고, text에 번호나 turn_id 같은 출처 표기를 넣지 마세요. "
@@ -177,9 +179,28 @@ def analyze_conversation(conversation, live=False):
             "환자가 질문하지 않았다면 questions는 반드시 []입니다. 질문을 새로 제안하지 마세요. "
             "예: '1. 손목이 아파 2. 다른 증상은 없어'는 메모이며 questions=[]입니다. "
             "예: '언제 다시 방문해야 하나요?'는 근거를 그대로 연결한 질문입니다.",
-            {"turns": turns}, CardResult,
+            {"turns": turns, "patient_turn_ids": [
+                turn["turn_id"] for turn in turns if turn["role"] == "patient"
+            ]}, CardResult,
         )
-        validated = validate_card(result, turns)
+        try:
+            validated = validate_card(result, turns)
+        except ValueError as error:
+            result = infer(
+                "카드 초안의 원문 검증 오류를 수정하세요. 전체 대화와 오류를 확인하세요. "
+                "patient_quotes는 patient_turn_ids에 있는 환자 발화의 연속된 원문만 정확히 인용하세요. "
+                "발화 번호만 환자 번호로 바꾸어 근거를 꾸미지 마세요. "
+                "환자 발화로 뒷받침되지 않는 항목은 삭제하세요. 특히 AI가 물었지만 환자가 답하지 않은 "
+                "질문을 '추가 확인 필요' 메모나 환자의 질문으로 넣지 마세요. "
+                "환자의 짧은 답변을 해석하는 경우에만 이전 AI 질문을 context로 연결하세요. "
+                "환자의 시작 시점, 부위, 양상, 강도와 후속 정정을 보존하세요. "
+                "메모는 중복 없는 짧은 주제별 목록으로 작성하고 환자가 직접 묻지 않았다면 questions=[]로 두세요.",
+                {"turns": turns, "patient_turn_ids": [
+                    turn["turn_id"] for turn in turns if turn["role"] == "patient"
+                ], "draft": result.model_dump(), "validation_error": str(error)},
+                CardResult, max_input_chars=12000,
+            )
+            validated = validate_card(result, turns)
         # Exact quotes establish provenance, not meaning. Review semantics separately.
         review = infer(
             "전체 대화와 카드 초안을 대조하는 검토자입니다. 다음 하나라도 있으면 valid=false와 issues를 반환하세요: "
