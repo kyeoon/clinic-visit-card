@@ -91,6 +91,25 @@ def conversation_turns(conversation):
     return turns
 
 
+DURATION = re.compile(
+    r"(?<!\d)(?:(\d+)\s*일?\s*[~～–—-]\s*)?(\d+)\s*(시간|일|주|개월|달|년)"
+)
+
+
+def durations(text):
+    return {match.groups() for match in DURATION.finditer(text)}
+
+
+def remove_unsupported_memo_durations(result):
+    # An exact quote can be real while the duration added to the summary is invented.
+    result.memo_items = [
+        item for item in result.memo_items
+        if durations(item.text) <= {
+            duration for quote in item.patient_quotes for duration in durations(quote.evidence)
+        }
+    ]
+
+
 def validate_card(result, turns):
     sources = {turn["turn_id"]: turn for turn in turns}
     def checked(item):
@@ -224,6 +243,7 @@ def analyze_conversation(conversation, live=False):
                 CardResult, max_input_chars=12000,
             )
             validated = validate_card(result, turns)
+        remove_unsupported_memo_durations(result)
         result.questions = extract_patient_questions(turns)
         validated = validate_card(result, turns)
         # Exact quotes establish provenance, not meaning. Review semantics separately.

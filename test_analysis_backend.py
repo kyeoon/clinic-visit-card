@@ -30,11 +30,23 @@ class ConversationTests(unittest.TestCase):
         text = '환자: 손목이 아파.\n환자: 며칠 덜 써야 좋아질까?\nAI: 3~7일 정도입니다.'
         question = CardResult(memo_items=[], questions=[item('며칠 덜 써야 좋아질까?', 2)]).questions
         self.question_extractor.return_value = question
-        draft = CardResult(memo_items=[item('손목이 아파.')], questions=[])
+        draft = CardResult(memo_items=[
+            item('손목이 아파.'),
+            item('손목 사용 감소 기간: 3~7일', 2, '며칠 덜 써야 좋아질까?'),
+        ], questions=[])
         with patch('analysis_backend.infer', side_effect=[draft, CardReview(valid=True, issues=[])]):
             memo, questions = analyze_conversation(text, live=True)
         self.assertEqual(questions, ['며칠 덜 써야 좋아질까?'])
         self.assertNotIn('3~7', memo)
+
+    def test_keeps_duration_reported_by_patient(self):
+        text = '환자: 손목을 3~7일 정도 덜 썼어요.'
+        draft = CardResult(memo_items=[
+            item('손목 사용 감소 기간: 3–7일', 1, '3~7일 정도 덜 썼어요.')
+        ], questions=[])
+        with patch('analysis_backend.infer', side_effect=[draft, CardReview(valid=True, issues=[])]):
+            memo, _ = analyze_conversation(text, live=True)
+        self.assertIn('3–7일', memo)
 
     def test_grouped_memo_checks_every_patient_quote(self):
         entry = item('시작과 위치: 지난주부터 오른쪽 손목 중앙이 아픔', 1, '지난주부터')

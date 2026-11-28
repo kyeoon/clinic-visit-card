@@ -100,7 +100,7 @@ else:
     for question in card["questions"]:
         with st.container(border=True):
             st.write(question["text"])
-            status = "미해결"
+            status = "문서 근거 없음"
             if question["evidence"]:
                 status = "사용자 확인 완료" if question["confirmed"] else "문서에 근거 있음"
                 with st.expander("근거 원문 보기"):
