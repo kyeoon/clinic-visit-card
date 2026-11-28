@@ -43,6 +43,7 @@ class ArchiveTests(unittest.TestCase):
             next(b for b in app.button if b.label=='답변 메모와 상태 저장').click().run()
             self.assertFalse(app.exception)
             self.assertEqual(storage.load_card('b')['questions'][0]['answer_note'], '진료 답변')
+            app = AppTest.from_file('app.py').run()
             app.sidebar.selectbox[0].select('a').run()
             self.assertFalse(app.exception)
             self.assertEqual(app.text_area[1].value, '')
@@ -54,8 +55,10 @@ class ArchiveTests(unittest.TestCase):
             self.assertEqual(app.session_state.card['id'], 'a')
             self.assertFalse(app.session_state.new_card)
             next(b for b in app.button if b.label=='새 카드 만들기').click().run()
-            next(b for b in app.button if b.label=='가상 상담 불러오기').click().run()
-            next(b for b in app.button if b.label=='진료 준비 카드 만들기').click().run()
+            app.text_area(key='conversation').set_value('환자: 손목이 아파요.')
+            with patch('analysis_backend.analyze_conversation', return_value=('손목 통증', [])) as analyze:
+                next(b for b in app.button if b.label=='진료 준비 카드 만들기').click().run()
+            analyze.assert_called_once_with('환자: 손목이 아파요.', live=True)
             self.assertFalse(app.exception)
             self.assertEqual(len(storage.list_cards()), 3)
 
