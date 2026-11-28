@@ -1,12 +1,15 @@
 from uuid import uuid4
 from pathlib import Path
 from copy import deepcopy
+import re
 
 import streamlit as st
 
-from analysis_backend import analyze_conversation, load_sample, match_document
+from analysis_backend import analyze_conversation, has_memo_instruction_echo, load_sample, match_document, memo_lines
 from ocr_backend import read_image
+from shared_chat import read_shared_chat
 from storage import load_card, save_card
+from analysis_backend import suggest_document_questions
 
 
 st.set_page_config(page_title="진료실에 가져가는 한 장", layout="centered")
@@ -25,14 +28,33 @@ def persist(card):
     st.rerun()
 
 
+def open_saved_conversation(card):
+    st.session_state[f"replace_card_{card['id']}"] = True
+    st.session_state.conversation = card["conversation"]
+
+
 card = deepcopy(st.session_state.card)
 if card and st.sidebar.checkbox(
     "현재 카드 대신 새 상담을 작성합니다", key=f"replace_card_{card['id']}"
 ):
     card = None
 if card is None:
+    if st.session_state.card:
+        st.caption("새 카드가 생성되면 현재 카드와 연결된 질문 및 문서가 교체됩니다.")
     if st.button("가상 상담 불러오기"):
         st.session_state.conversation = sample["conversation"]
+    if live:
+        with st.expander("ChatGPT 공유 링크로 상담 가져오기"):
+            share_url = st.text_input("공유 링크", placeholder="https://chatgpt.com/share/…")
+            if st.button("대화 가져오기"):
+                try:
+                    with st.spinner("공유 대화를 읽고 있습니다"):
+                        conversation = read_shared_chat(share_url)
+                except ValueError as error:
+                    st.error(str(error))
+                else:
+                    st.session_state.conversation = conversation
+                    st.success("가져온 대화의 화자와 순서를 확인한 뒤 카드를 만들어 주세요.")
     conversation = st.text_area("상담 기록", key="conversation", height=230)
     if st.button("진료 준비 카드 만들기", type="primary"):
         try:
@@ -50,22 +72,36 @@ if card is None:
                 ],
             })
 else:
+    if has_memo_instruction_echo(card["memo"]):
+        st.warning("저장된 메모에 증상 대신 분석 안내 문구가 들어 있습니다. 상담 원문을 다시 분석해 주세요.")
+        if live:
+            st.button("저장된 상담으로 카드 다시 만들기", on_click=open_saved_conversation, args=(card,))
+        else:
+            st.caption("사이드바에서 실제 모델을 선택하면 저장된 상담을 다시 분석할 수 있습니다.")
     with st.expander("가져온 상담 원문"):
         st.text(card["conversation"])
     st.subheader("진료실에서 말할 내용")
-    with st.form("memo"):
-        memo = st.text_area("말하기 메모", value=card["memo"])
-        if st.form_submit_button("메모 저장"):
-            if memo.strip():
-                card["memo"] = memo.strip()
-                persist(card)
-            st.error("메모를 입력해 주세요.")
+    lines = memo_lines(card["memo"])
+    if lines:
+        escaped = [re.sub(r"([\\`*_{}\[\]()<>#+.!|~&-])", r"\\\1", line) for line in lines]
+        st.markdown("\n".join(f"- {line}" for line in escaped))
+    with st.expander("메모 수정"):
+        with st.form("memo"):
+            memo = st.text_area("말하기 메모", value="\n".join(lines), help="한 줄에 한 항목씩 작성해 주세요.")
+            if st.form_submit_button("메모 저장"):
+                edited = memo_lines(memo)
+                if edited:
+                    card["memo"] = "\n".join(edited)
+                    persist(card)
+                st.error("메모를 입력해 주세요.")
 
     st.subheader("의료진에게 물어볼 질문")
+    if not card["questions"]:
+        st.info("상담에서 환자가 직접 물어본 질문이 없습니다. 궁금한 점은 아래에서 추가할 수 있습니다.")
     for question in card["questions"]:
         with st.container(border=True):
             st.write(question["text"])
-            status = "미해결"
+            status = "문서 근거 없음"
             if question["evidence"]:
                 status = "사용자 확인 완료" if question["confirmed"] else "문서에 근거 있음"
                 with st.expander("근거 원문 보기"):
@@ -120,6 +156,7 @@ else:
                 st.error(f"문서 분석 실패 · {error}")
             else:
                 card["document"] = document
+                card.pop("guidance", None)
                 for question in card["questions"]:
                     answer = answers.get(question["id"])
                     question.update(
@@ -130,6 +167,40 @@ else:
                 persist(card)
     if card["document"]:
         st.text(card["document"])
+        if live and st.button("문서 설명과 후속 질문 추천"):
+            try:
+                with st.spinner("진단명과 소견을 확인하고 질문을 준비합니다"):
+                    guidance = suggest_document_questions(card["document"], card["questions"])
+            except Exception as error:
+                st.error(str(error))
+            else:
+                card["guidance"] = guidance.model_dump()
+                persist(card)
+        guidance = card.get("guidance")
+        if guidance:
+            st.subheader("문서에 기록된 내용")
+            for finding in guidance["findings"]:
+                st.write(finding["explanation"])
+                with st.expander("근거 원문"):
+                    st.text(finding["evidence"])
+            st.subheader("의료진에게 확인할 질문 후보")
+            st.caption("필요한 질문을 선택해 목록에 추가하세요.")
+            if not guidance["suggestions"]:
+                st.info("추가로 추천할 질문을 찾지 못했습니다.")
+            for index, suggestion in enumerate(guidance["suggestions"]):
+                with st.container(border=True):
+                    st.write(suggestion["text"])
+                    st.caption(suggestion["reason"])
+                    with st.expander("관련 문서 원문"):
+                        st.text(suggestion["evidence"])
+                    added = any(q["text"] == suggestion["text"] for q in card["questions"])
+                    if st.button("추가됨" if added else "질문에 추가", key=f"suggestion_{card['id']}_{index}", disabled=added):
+                        card["questions"].append({
+                            "id": str(uuid4()), "text": suggestion["text"],
+                            "evidence": None, "confirmed": False,
+                            "suggestion_source": suggestion["evidence"],
+                        })
+                        persist(card)
     if not live and st.button("가상 안내문 불러오기 · 질문 연결"):
         card["document"] = sample["document"]
         for question in card["questions"]:

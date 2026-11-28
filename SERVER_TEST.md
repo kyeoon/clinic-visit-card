@@ -1,5 +1,18 @@
 # 서버 설치와 검증
 
+## ChatGPT 공유 링크 가져오기
+
+기존 앱 환경에 선택 기능을 설치합니다. 아래 예시의 `/data/20243704`는 본인 서버 작업 경로에 맞춥니다.
+
+```bash
+export PLAYWRIGHT_BROWSERS_PATH=/data/20243704/playwright-browsers
+python -m pip install --no-cache-dir -r requirements-share.txt
+python -m playwright install chromium
+python -m streamlit run app.py --server.address 127.0.0.1 --server.port 8501
+```
+
+실제 모델에서 새 상담을 열고 공개된 가상 상담 공유 링크를 가져옵니다. 원래 대화의 순서, 환자와 AI 구분, 날짜 정정이 유지되는지 확인하고 카드를 생성합니다. 가져오기에 실패하는 링크는 오류가 표시되고 상담 원문을 붙여넣을 수 있어야 합니다. 기존 모델 입력 길이를 초과하면 상담 입력란에서 내용을 줄인 뒤 다시 시도합니다.
+
 코드 작성 단계에서 로컬 설치 및 실행은 수행하지 않았습니다. 아래 절차로 서버에서 처음 검증합니다. Python 3.11 또는 3.12 Linux 환경을 권장합니다.
 
 ## 1. 앱 설치
