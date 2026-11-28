@@ -29,6 +29,52 @@ EXTRACT_TURNS_JS = """nodes => nodes.filter(node => !nodes.some(
 ALLOWED_HOSTS = {"chatgpt.com", "cdn.oaistatic.com", "persistent.oaistatic.com"}
 
 
+def has_failed_response(turns):
+    """Recognize standalone loading placeholders, not quoted text in a reply."""
+    markers = {
+        "this response couldn't load", "this response could not load",
+        "이 응답을 불러올 수 없습니다", "응답을 불러오지 못했습니다",
+    }
+    for role, content in turns:
+        if role != "assistant":
+            continue
+        normalized = " ".join(content.replace("’", "'").split()).casefold()
+        # Some pages append a retry control to the placeholder.
+        for suffix in ("try again", "retry", "다시 시도"):
+            if normalized.endswith(suffix):
+                normalized = normalized[:-len(suffix)].strip()
+        if normalized.rstrip(".!。 ") in markers:
+            return True
+    return False
+
+
+def load_complete_turns(page):
+    """Wait briefly for error placeholders to recover, then reload at most once."""
+    for attempt in range(2):
+        messages = page.locator(MESSAGE_SELECTOR)
+        messages.first.wait_for(state="visible", timeout=30000)
+        page.wait_for_function(
+            "({selector}) => { const turns = (" + EXTRACT_TURNS_JS + ")"
+            "(Array.from(document.querySelectorAll(selector)));"
+            "return turns.length > 0 && turns.every(turn => turn[1]); }",
+            arg={"selector": MESSAGE_SELECTOR}, timeout=30000,
+        )
+        for poll in range(3):
+            turns = messages.evaluate_all(EXTRACT_TURNS_JS)
+            if turns and all(content.strip() for _, content in turns) and not has_failed_response(turns):
+                return turns
+            if poll < 2:
+                page.wait_for_timeout(1000)
+        if attempt == 0:
+            response = page.reload(wait_until="domcontentloaded", timeout=20000)
+            if response is None or not response.ok or not SHARE_URL.fullmatch(page.url):
+                raise ValueError("공유 페이지 재접속에 실패했습니다. 상담 원문을 직접 붙여넣어 주세요.")
+    raise ValueError(
+        "일부 AI 답변을 불러오지 못했습니다. 잠시 기다린 뒤 한 번 재접속했지만 복구되지 않았습니다. "
+        "불완전한 대화는 가져오지 않았습니다. 브라우저에서 전체 대화를 확인하고 상담 원문을 직접 붙여넣어 주세요."
+    )
+
+
 def read_shared_chat(url):
     url = url.strip()
     if not SHARE_URL.fullmatch(url):
@@ -63,16 +109,7 @@ def read_shared_chat(url):
                 if not SHARE_URL.fullmatch(page.url):
                     raise ValueError("공유 페이지가 다른 페이지로 이동했습니다. 로그인 없이 열리는지 확인해 주세요.")
                 stage = "대화 로딩"
-                messages = page.locator(MESSAGE_SELECTOR)
-                messages.first.wait_for(state="visible", timeout=30000)
-                # Wait for each rendered turn's body, not just its empty container.
-                page.wait_for_function(
-                    "({selector}) => { const turns = (" + EXTRACT_TURNS_JS + ")"
-                    "(Array.from(document.querySelectorAll(selector)));"
-                    "return turns.length > 0 && turns.every(turn => turn[1]); }",
-                    arg={"selector": MESSAGE_SELECTOR}, timeout=30000,
-                )
-                turns = messages.evaluate_all(EXTRACT_TURNS_JS)
+                turns = load_complete_turns(page)
             finally:
                 browser.close()
     except Error as error:
