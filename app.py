@@ -32,6 +32,7 @@ def persist(card):
 
 
 def start_card(conversation=""):
+    st.session_state.card_picker = None
     st.session_state.new_card = True
     st.session_state.conversation = conversation
 
@@ -41,7 +42,10 @@ def open_saved_conversation(card):
 
 
 def select_card():
-    st.session_state.card = load_card(st.session_state.card_picker)
+    card_id = st.session_state.card_picker
+    if card_id is None:
+        return
+    st.session_state.card = load_card(card_id)
     st.session_state.new_card = False
 
 
@@ -52,7 +56,11 @@ if saved_cards:
     titles = {item["id"]: item.get("title") or "저장된 카드 " + item["id"][:8] for item in saved_cards}
     if "card_picker" not in st.session_state:
         st.session_state.card_picker = st.session_state.card["id"]
-    st.sidebar.selectbox("보관한 카드", list(titles), format_func=lambda key: titles[key], key="card_picker", on_change=select_card)
+    st.sidebar.selectbox(
+        "보관한 카드", list(titles), index=None,
+        placeholder="열 카드 선택", format_func=titles.__getitem__,
+        key="card_picker", on_change=select_card,
+    )
 st.sidebar.button("새 카드 만들기", on_click=start_card)
 card = None if st.session_state.get("new_card") else deepcopy(st.session_state.card)
 if card is None:
