@@ -10,6 +10,16 @@ from pathlib import Path
 from shared_chat import has_failed_response
 
 
+def memo_lines(memo):
+    clean = re.sub(r"\s*\(\s*turn_id\s*[:：]\s*\d+\s*\)", "", memo, flags=re.I)
+    lines = clean.strip().splitlines()
+    if len(lines) == 1:
+        lines = re.split(r"(?<=[.!?。])\s+", lines[0])
+    return list(dict.fromkeys(
+        line for raw in lines if (line := re.sub(r"^\s*[-*•]\s+", "", raw).strip())
+    ))
+
+
 def has_memo_instruction_echo(memo):
     return any(phrase in memo for phrase in (
         "경험만 정리한 메모", "불확실성을 보존", "AI의 진단 추측을 제외",
@@ -90,7 +100,7 @@ def validate_card(result, turns):
         text = checked(item)
         if text and text not in questions:
             questions.append(text)
-    return " ".join(memo), questions
+    return "\n".join(memo_lines("\n".join(memo))), questions
 
 
 class Answer(BaseModel):
@@ -138,7 +148,9 @@ def analyze_conversation(conversation, live=False):
             "patient는 환자의 직접 발화이고 assistant는 이전 AI의 질문/설명입니다. "
             "AI 발화는 짧은 답변, 지시어, 번호 없는 답변의 의미를 해석하는 문맥으로만 사용하세요. "
             "AI의 진단 추측, 조언, 답하지 않은 질문은 환자의 사실이나 질문이 아닙니다. "
-            "memo_items에는 진료실에서 환자가 말할 실제 경험을 짧은 문장으로 작성하세요. "
+            "memo_items에는 진료실에서 말할 실제 경험을 주제별 짧은 항목으로 작성하세요. "
+            "상담에 맞는 항목 제목과 내용을 한 줄에 작성하세요(예: 통증 강도: 10점 만점에 5점). "
+            "같은 사실은 한 번만 쓰고, text에 번호나 turn_id 같은 출처 표기를 넣지 마세요. "
             "시작 시점, 부위, 양상, 강도, 동반 증상, 사용 이력을 빠뜨리지 마세요. "
             "각 항목의 text는 환자가 실제로 확인한 내용이어야 하며 환자 turn_id와 "
             "그 환자 발화에서 연속으로 복사한 evidence를 반드시 포함하세요. "

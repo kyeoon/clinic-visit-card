@@ -1,10 +1,11 @@
 from uuid import uuid4
 from pathlib import Path
 from copy import deepcopy
+import re
 
 import streamlit as st
 
-from analysis_backend import analyze_conversation, has_memo_instruction_echo, load_sample, match_document
+from analysis_backend import analyze_conversation, has_memo_instruction_echo, load_sample, match_document, memo_lines
 from ocr_backend import read_image
 from shared_chat import read_shared_chat
 from storage import load_card, save_card
@@ -79,13 +80,19 @@ else:
     with st.expander("가져온 상담 원문"):
         st.text(card["conversation"])
     st.subheader("진료실에서 말할 내용")
-    with st.form("memo"):
-        memo = st.text_area("말하기 메모", value=card["memo"])
-        if st.form_submit_button("메모 저장"):
-            if memo.strip():
-                card["memo"] = memo.strip()
-                persist(card)
-            st.error("메모를 입력해 주세요.")
+    lines = memo_lines(card["memo"])
+    if lines:
+        escaped = [re.sub(r"([\\`*_{}\[\]()<>#+.!|~&-])", r"\\\1", line) for line in lines]
+        st.markdown("\n".join(f"- {line}" for line in escaped))
+    with st.expander("메모 수정"):
+        with st.form("memo"):
+            memo = st.text_area("말하기 메모", value="\n".join(lines), help="한 줄에 한 항목씩 작성해 주세요.")
+            if st.form_submit_button("메모 저장"):
+                edited = memo_lines(memo)
+                if edited:
+                    card["memo"] = "\n".join(edited)
+                    persist(card)
+                st.error("메모를 입력해 주세요.")
 
     st.subheader("의료진에게 물어볼 질문")
     if not card["questions"]:
