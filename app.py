@@ -1,4 +1,5 @@
 from uuid import uuid4
+from pathlib import Path
 from copy import deepcopy
 
 import streamlit as st
@@ -99,12 +100,15 @@ else:
     st.subheader("진료 후 문서")
     if live:
         upload = st.file_uploader("진료 안내문 사진", type=["png", "jpg", "jpeg"])
-        if upload:
-            st.image(upload, caption="OCR 결과와 원본을 대조해 주세요.")
+        photo = upload.getvalue() if upload is not None else None
+        if photo is None and st.checkbox("검증용 가상 안내문 사진 사용"):
+            photo = (Path(__file__).parent / "samples" / "demo_notice.png").read_bytes()
+        if photo is not None:
+            st.image(photo, caption="OCR 결과와 원본을 대조해 주세요.")
             if st.button("사진에서 글자 읽기"):
                 try:
                     with st.spinner("OCR 최초 실행에는 모델 다운로드 시간이 필요합니다"):
-                        st.session_state.document_draft = read_image(upload.getvalue())
+                        st.session_state.document_draft = read_image(photo)
                 except Exception as error:
                     st.error(f"OCR 처리 실패 · {error}")
         document = st.text_area("문서 내용 확인 및 수정", key="document_draft", height=180)
