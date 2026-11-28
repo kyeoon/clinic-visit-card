@@ -9,6 +9,7 @@ from analysis_backend import analyze_conversation, has_memo_instruction_echo, lo
 from ocr_backend import read_image
 from shared_chat import read_shared_chat
 from storage import load_card, save_card
+from analysis_backend import suggest_document_questions
 
 
 st.set_page_config(page_title="진료실에 가져가는 한 장", layout="centered")
@@ -155,6 +156,7 @@ else:
                 st.error(f"문서 분석 실패 · {error}")
             else:
                 card["document"] = document
+                card.pop("guidance", None)
                 for question in card["questions"]:
                     answer = answers.get(question["id"])
                     question.update(
@@ -165,6 +167,40 @@ else:
                 persist(card)
     if card["document"]:
         st.text(card["document"])
+        if live and st.button("문서 설명과 후속 질문 추천"):
+            try:
+                with st.spinner("진단명과 소견을 확인하고 질문을 준비합니다"):
+                    guidance = suggest_document_questions(card["document"], card["questions"])
+            except Exception as error:
+                st.error(str(error))
+            else:
+                card["guidance"] = guidance.model_dump()
+                persist(card)
+        guidance = card.get("guidance")
+        if guidance:
+            st.subheader("문서에 기록된 내용")
+            for finding in guidance["findings"]:
+                st.write(finding["explanation"])
+                with st.expander("근거 원문"):
+                    st.text(finding["evidence"])
+            st.subheader("의료진에게 확인할 질문 후보")
+            st.caption("필요한 질문을 선택해 목록에 추가하세요.")
+            if not guidance["suggestions"]:
+                st.info("추가로 추천할 질문을 찾지 못했습니다.")
+            for index, suggestion in enumerate(guidance["suggestions"]):
+                with st.container(border=True):
+                    st.write(suggestion["text"])
+                    st.caption(suggestion["reason"])
+                    with st.expander("관련 문서 원문"):
+                        st.text(suggestion["evidence"])
+                    added = any(q["text"] == suggestion["text"] for q in card["questions"])
+                    if st.button("추가됨" if added else "질문에 추가", key=f"suggestion_{card['id']}_{index}", disabled=added):
+                        card["questions"].append({
+                            "id": str(uuid4()), "text": suggestion["text"],
+                            "evidence": None, "confirmed": False,
+                            "suggestion_source": suggestion["evidence"],
+                        })
+                        persist(card)
     if not live and st.button("가상 안내문 불러오기 · 질문 연결"):
         card["document"] = sample["document"]
         for question in card["questions"]:

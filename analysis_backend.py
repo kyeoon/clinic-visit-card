@@ -160,6 +160,64 @@ class DocumentResult(BaseModel):
     answers: list[Answer]
 
 
+class DocumentFinding(BaseModel):
+    evidence: str = Field(min_length=1)
+    explanation: str = Field(min_length=1)
+
+
+class SuggestedQuestion(BaseModel):
+    text: str = Field(min_length=1)
+    evidence: str = Field(min_length=1)
+    reason: str = Field(min_length=1)
+
+
+class DocumentGuidance(BaseModel):
+    findings: list[DocumentFinding]
+    suggestions: list[SuggestedQuestion] = Field(max_length=3)
+
+
+def suggest_document_questions(document, questions):
+    if not document.strip():
+        raise ValueError("문서를 먼저 저장해 주세요.")
+    existing = [q["text"] for q in questions]
+    data = {"document": document, "existing_questions": existing}
+    result = infer(
+        "의료 문서에서 진단명과 소견을 findings로 추출하고 쉬운 설명을 붙이세요. "
+        "각 evidence는 OCR 문서에서 연속으로 정확히 복사하세요. 의증·추정은 그대로 보존하세요. "
+        "OCR에 임상적추정과 최종진단이 함께 있으면 체크 여부를 추정하지 마세요. "
+        "문서에 없는 진단, 회복 기간, 치료 지시를 만들지 마세요. "
+        "suggestions는 의료진에게 물어볼 관련성 높은 질문 최대 3개입니다. "
+        "문서에 적힌 치료나 재진 계획에서 빠진 구체적인 정보를 우선 질문하세요. "
+        "예: 보조기 착용은 있으나 착용 시간이 없으면 착용 시간을 질문할 수 있습니다. "
+        "기존 질문과 의미가 겹치거나 문서에 이미 답이 있는 질문은 제외하세요. "
+        "인적사항, 기관명, 테스트 문구는 추천 근거로 쓰지 마세요. "
+        "각 후보에 관련 원문 evidence와 왜 확인할 필요가 있는지 reason을 작성하세요. "
+        "근거가 부족하면 억지로 채우지 말고 빈 목록을 반환하세요.",
+        data, DocumentGuidance,
+    )
+    for entry in [*result.findings, *result.suggestions]:
+        if not entry.evidence.strip() or entry.evidence not in document:
+            raise ValueError("문서 설명 또는 추천 질문의 근거를 원문에서 확인하지 못했습니다.")
+    seen = {q.strip() for q in existing}
+    unique = []
+    for suggestion in result.suggestions:
+        if suggestion.text.strip() not in seen:
+            unique.append(suggestion)
+            seen.add(suggestion.text.strip())
+    result.suggestions = unique
+    review = infer(
+        "문서와 초안을 검토하세요. 의증을 확정 진단으로 바꾸거나 OCR 체크 상태를 추측하거나 "
+        "문서에 없는 치료 지시를 설명하면 valid=false입니다. 추천 질문은 연결된 원문과 직접 관련되고 "
+        "문서에 답이 없으며 기존 질문 및 후보끼리 의미가 겹치지 않아야 합니다. "
+        "관련성이 낮거나 중복되거나 근거와 무관한 후보가 있으면 valid=false입니다. "
+        "통과하면 valid=true, issues=[]를 반환하세요.",
+        {**data, "draft": result.model_dump()}, CardReview, max_input_chars=12000,
+    )
+    if not review.valid or review.issues:
+        raise ValueError("문서 설명과 추천 질문의 관련성을 검증하지 못했습니다. 다시 시도해 주세요.")
+    return result
+
+
 def infer(instruction, data, result_type, max_input_chars=6000):
     serialized = json.dumps(data, ensure_ascii=False)
     if len(serialized) > max_input_chars:
