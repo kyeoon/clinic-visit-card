@@ -25,7 +25,9 @@ def persist(card):
 
 
 card = deepcopy(st.session_state.card)
-if card and st.sidebar.checkbox("현재 카드 대신 새 상담을 작성합니다"):
+if card and st.sidebar.checkbox(
+    "현재 카드 대신 새 상담을 작성합니다", key=f"replace_card_{card['id']}"
+):
     card = None
 if card is None:
     if st.button("가상 상담 불러오기"):
