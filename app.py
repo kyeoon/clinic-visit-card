@@ -1,6 +1,7 @@
 from uuid import uuid4
 from copy import deepcopy
 import re
+from html import escape
 
 import streamlit as st
 
@@ -31,7 +32,7 @@ st.markdown(
         align-items: center;
         gap: .65rem;
         color: #172E2B;
-        font-size: clamp(1.4rem, 3.5vw, 1.85rem);
+        font-size: clamp(1.55rem, 3.5vw, 2rem);
         line-height: 1.35;
         font-weight: 750;
         letter-spacing: -.035em;
@@ -47,10 +48,10 @@ st.markdown(
         color: #12665C;
     }
     [data-testid="stMain"] h2,
-    [data-testid="stMain"] h3 { font-size: clamp(1.25rem, 3vw, 1.55rem); line-height: 1.4; }
+    [data-testid="stMain"] h3 { font-size: clamp(1.35rem, 3vw, 1.65rem); line-height: 1.4; }
     [data-testid="stMain"] [data-testid="stMarkdownContainer"] p,
     [data-testid="stMain"] [data-testid="stMarkdownContainer"] li {
-        font-size: 1.2rem;
+        font-size: 1.28rem;
         line-height: 1.75;
         overflow-wrap: anywhere;
     }
@@ -80,7 +81,18 @@ st.markdown(
     [data-baseweb="tab-list"] { width: 100%; gap: .4rem; }
     [data-baseweb="tab"] { flex: 1; justify-content: center; border-radius: .6rem; }
     [data-baseweb="tab"][aria-selected="true"] { background: #DFEEE5; color: #23483A; }
-    button p, label p { font-size: 1.05rem !important; }
+    button p, label p { font-size: 1.12rem !important; }
+    [data-testid="stAppViewContainer"] :is(input, textarea, [role="combobox"]) {
+        font-size: 1.12rem;
+    }
+    [data-testid="stCaptionContainer"] p { font-size: 1rem; }
+    [data-testid="stMain"] [data-testid="stMarkdownContainer"] p.question-text {
+        font-size: clamp(1.3rem, 2.6vw, 1.5rem);
+        font-weight: 700;
+        line-height: 1.5;
+        color: #172E2B;
+        white-space: pre-wrap;
+    }
     [data-testid="stSidebar"] [data-testid="stButton"] button {
         background: transparent;
         border-color: transparent;
@@ -154,7 +166,10 @@ def editor_button(label, editor_id):
 
 def render_question(card, question, *, completed_group=False):
     with st.container(border=True):
-        st.write(question["text"])
+        st.markdown(
+            f'<p class="question-text">{escape(question["text"])}</p>',
+            unsafe_allow_html=True,
+        )
         st.caption("해결 완료" if question.get("resolved") else "확인할 질문")
         if question["evidence"]:
             st.caption("문서 근거 확인 완료" if question["confirmed"] else "문서 근거 있음")
