@@ -8,7 +8,8 @@ import streamlit as st
 from analysis_backend import analyze_conversation, has_memo_instruction_echo, load_sample, match_document, memo_lines
 from ocr_backend import read_image
 from shared_chat import read_shared_chat
-from storage import load_card, save_card
+from storage import load_card, save_card, list_cards
+from card_export import export_html
 from analysis_backend import suggest_document_questions
 
 
@@ -25,22 +26,38 @@ if "card" not in st.session_state:
 def persist(card):
     save_card(card)
     st.session_state.card = card
+    st.session_state.new_card = False
+    st.session_state.pending_card_id = card["id"]
     st.rerun()
 
 
+def start_card(conversation=""):
+    st.session_state.new_card = True
+    st.session_state.conversation = conversation
+
+
 def open_saved_conversation(card):
-    st.session_state[f"replace_card_{card['id']}"] = True
-    st.session_state.conversation = card["conversation"]
+    start_card(card["conversation"])
 
 
-card = deepcopy(st.session_state.card)
-if card and st.sidebar.checkbox(
-    "현재 카드 대신 새 상담을 작성합니다", key=f"replace_card_{card['id']}"
-):
-    card = None
+def select_card():
+    st.session_state.card = load_card(st.session_state.card_picker)
+    st.session_state.new_card = False
+
+
+if "pending_card_id" in st.session_state:
+    st.session_state.card_picker = st.session_state.pop("pending_card_id")
+saved_cards = list_cards()
+if saved_cards:
+    titles = {item["id"]: item.get("title") or "저장된 카드 " + item["id"][:8] for item in saved_cards}
+    if "card_picker" not in st.session_state:
+        st.session_state.card_picker = st.session_state.card["id"]
+    st.sidebar.selectbox("보관한 카드", list(titles), format_func=lambda key: titles[key], key="card_picker", on_change=select_card)
+st.sidebar.button("새 카드 만들기", on_click=start_card)
+card = None if st.session_state.get("new_card") else deepcopy(st.session_state.card)
 if card is None:
-    if st.session_state.card:
-        st.caption("새 카드가 생성되면 현재 카드와 연결된 질문 및 문서가 교체됩니다.")
+    st.caption("새 카드는 별도로 보관됩니다. 기존 카드와 문서는 유지됩니다.")
+    title = st.text_input("카드 이름", placeholder="예: 오른쪽 손목 진료", key="new_card_title")
     if st.button("가상 상담 불러오기"):
         st.session_state.conversation = sample["conversation"]
     if live:
@@ -64,7 +81,7 @@ if card is None:
             st.error(str(error))
         else:
             persist({
-                "id": str(uuid4()), "conversation": conversation,
+                "id": str(uuid4()), "title": title.strip() or "진료 카드 " + str(uuid4())[:8], "conversation": conversation,
                 "memo": memo, "document": None,
                 "questions": [
                     {"id": str(uuid4()), "text": question, "evidence": None, "confirmed": False}
@@ -72,6 +89,17 @@ if card is None:
                 ],
             })
 else:
+    st.subheader(card.get("title", "저장된 진료 카드"))
+    with st.expander("카드 이름 수정"):
+        with st.form("title_" + card["id"]):
+            edited_title = st.text_input("카드 이름", value=card.get("title", "진료 카드"))
+            if st.form_submit_button("이름 저장"):
+                if edited_title.strip():
+                    card["title"] = edited_title.strip()
+                    persist(card)
+                st.error("카드 이름을 입력해 주세요.")
+    st.download_button("카드 내보내기 · 인쇄용 HTML", export_html(card), file_name="clinic-card-" + card["id"][:8] + ".html", mime="text/html")
+    st.caption("다운로드한 파일을 브라우저에서 열면 인쇄하거나 PDF로 저장할 수 있습니다.")
     if has_memo_instruction_echo(card["memo"]):
         st.warning("저장된 메모에 증상 대신 분석 안내 문구가 들어 있습니다. 상담 원문을 다시 분석해 주세요.")
         if live:
@@ -86,7 +114,7 @@ else:
         escaped = [re.sub(r"([\\`*_{}\[\]()<>#+.!|~&-])", r"\\\1", line) for line in lines]
         st.markdown("\n".join(f"- {line}" for line in escaped))
     with st.expander("메모 수정"):
-        with st.form("memo"):
+        with st.form("memo_" + card["id"]):
             memo = st.text_area("말하기 메모", value="\n".join(lines), help="한 줄에 한 항목씩 작성해 주세요.")
             if st.form_submit_button("메모 저장"):
                 edited = memo_lines(memo)
@@ -112,17 +140,25 @@ else:
                 if st.button(label, key="confirm_" + question["id"]):
                     question["confirmed"] = not question["confirmed"]
                     persist(card)
-            st.caption(status)
+            st.caption("해결 완료 · 사용자 표시" if question.get("resolved") else "의료진에게 확인할 질문")
+            if question.get("evidence"):
+                st.caption(status)
+            with st.form("answer_" + question["id"]):
+                answer_note = st.text_area("진료 때 들은 답 메모", value=question.get("answer_note", ""), help="사용자가 직접 작성한 기록입니다. 의료 문서 원문과 구분하여 보관합니다.")
+                resolved = st.checkbox("해결 완료", value=question.get("resolved", False))
+                if st.form_submit_button("답변 메모와 상태 저장"):
+                    question.update(answer_note=answer_note.strip(), resolved=resolved)
+                    persist(card)
             with st.form("edit_" + question["id"]):
                 edited = st.text_input("질문 수정", value=question["text"])
                 if st.form_submit_button("질문 저장"):
                     if edited.strip():
                         if edited.strip() != question["text"]:
-                            question.update(text=edited.strip(), evidence=None, confirmed=False, explanation=None)
+                            question.update(text=edited.strip(), evidence=None, confirmed=False, explanation=None, resolved=False)
                         persist(card)
                     st.error("질문을 입력해 주세요.")
 
-    with st.form("new_question", clear_on_submit=True):
+    with st.form("new_question_" + card["id"], clear_on_submit=True):
         new_question = st.text_input("다음 진료에서 물어볼 질문 추가")
         if st.form_submit_button("추가"):
             if new_question.strip():
@@ -135,7 +171,7 @@ else:
 
     st.subheader("진료 후 문서")
     if live:
-        upload = st.file_uploader("진료 안내문 사진", type=["png", "jpg", "jpeg"])
+        upload = st.file_uploader("진료 안내문 사진", type=["png", "jpg", "jpeg"], key="upload_" + card["id"])
         photo = upload.getvalue() if upload is not None else None
         if photo is None and st.checkbox("검증용 가상 안내문 사진 사용"):
             photo = (Path(__file__).parent / "samples" / "demo_notice.png").read_bytes()
@@ -144,10 +180,10 @@ else:
             if st.button("사진에서 글자 읽기"):
                 try:
                     with st.spinner("OCR 최초 실행에는 모델 다운로드 시간이 필요합니다"):
-                        st.session_state.document_draft = read_image(photo)
+                        st.session_state["document_draft_" + card["id"]] = read_image(photo)
                 except Exception as error:
                     st.error(f"OCR 처리 실패 · {error}")
-        document = st.text_area("문서 내용 확인 및 수정", key="document_draft", height=180)
+        document = st.text_area("문서 내용 확인 및 수정", key="document_draft_" + card["id"], value=card.get("document") or "", height=180)
         if st.button("이 문서로 질문 분석 및 저장", type="primary"):
             try:
                 with st.spinner("질문의 근거를 확인하고 있습니다"):

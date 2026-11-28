@@ -1,0 +1,56 @@
+import json
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+import storage
+from card_export import export_html
+
+class ArchiveTests(unittest.TestCase):
+    def test_migration_and_independent_cards(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(storage, 'DB_PATH', Path(directory)/'cards.db'):
+            old = {'id':'old', 'memo':'original', 'questions':[]}
+            with sqlite3.connect(storage.DB_PATH) as connection:
+                connection.execute('CREATE TABLE cards (id INTEGER PRIMARY KEY, payload TEXT NOT NULL)')
+                connection.execute('INSERT INTO cards VALUES (1,?)', (json.dumps(old),))
+            connection.close()
+            self.assertEqual(storage.load_card(), old)
+            old['memo'] = 'edited'
+            storage.save_card(old)
+            storage.save_card({'id':'new', 'memo':'other', 'questions':[{'answer_note':'heard', 'resolved':True}]})
+            self.assertEqual(len(storage.list_cards()), 2)
+            self.assertEqual(storage.load_card('old')['memo'], 'edited')
+            self.assertTrue(storage.load_card('new')['questions'][0]['resolved'])
+            self.assertEqual(storage.load_card('new')['questions'][0]['answer_note'], 'heard')
+
+    def test_export_escapes_content_and_keeps_sources(self):
+        html = export_html({'title':'<script>alert(1)</script>', 'memo':'pain', 'document':'source', 'questions':[{'text':'question', 'answer_note':'<img src=x>', 'resolved':True}]})
+        self.assertNotIn('<script>', html)
+        self.assertNotIn('<img', html)
+        self.assertIn('해결 완료', html)
+        self.assertIn('source', html)
+
+    def test_ui_archive_and_answer(self):
+        from streamlit.testing.v1 import AppTest
+        with tempfile.TemporaryDirectory() as directory, patch.object(storage, 'DB_PATH', Path(directory)/'cards.db'):
+            for name in ['a','b']:
+                storage.save_card({'id':name, 'title':name, 'conversation':name, 'memo':name, 'document':None, 'questions':[{'id':'q'+name,'text':name,'evidence':None,'confirmed':False}]})
+            app = AppTest.from_file('app.py').run()
+            self.assertFalse(app.exception)
+            app.text_area[1].set_value('진료 답변')
+            app.checkbox[0].check()
+            next(b for b in app.button if b.label=='답변 메모와 상태 저장').click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(storage.load_card('b')['questions'][0]['answer_note'], '진료 답변')
+            app.sidebar.selectbox[0].select('a').run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.text_area[1].value, '')
+            next(b for b in app.button if b.label=='새 카드 만들기').click().run()
+            next(b for b in app.button if b.label=='가상 상담 불러오기').click().run()
+            next(b for b in app.button if b.label=='진료 준비 카드 만들기').click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(len(storage.list_cards()), 3)
+
+if __name__ == '__main__':
+    unittest.main()
