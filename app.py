@@ -73,6 +73,11 @@ st.markdown(
         color: #18362B;
     }
     [data-testid="stMain"] [data-baseweb="tab"] { min-height: 2.9rem; }
+    @media (min-width: 768px) {
+        .stMainBlockContainer, section[data-testid="stMain"] .block-container {
+            max-width: 640px;
+        }
+    }
     @media (max-width: 640px) {
         .stMainBlockContainer, section[data-testid="stMain"] .block-container {
             padding: 2.5rem 1rem 3rem;
