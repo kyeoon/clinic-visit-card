@@ -315,18 +315,27 @@ else:
                 for question in resolved:
                     render_question(card, question, completed_group=True)
     with document_tab:
-        with st.expander("진료 문서 추가 및 수정", expanded=not card.get("document")):
-            upload = st.file_uploader("진료 안내문 사진", type=["png", "jpg", "jpeg"], key="upload_" + card["id"])
-            photo = upload.getvalue() if upload is not None else None
-            if photo is not None:
-                st.image(photo, caption="OCR 결과와 원본을 대조해 주세요.")
-                if st.button("사진에서 글자 읽기"):
-                    try:
-                        with st.spinner("OCR 최초 실행에는 모델 다운로드 시간이 필요합니다"):
-                            st.session_state["document_draft_" + card["id"]] = read_image(photo)
-                    except Exception as error:
-                        st.error(f"OCR 처리 실패 · {error}")
-            document = st.text_area("문서 내용 확인 및 수정", key="document_draft_" + card["id"], value=card.get("document") or "", height=180)
+        st.subheader("문서 올리기")
+        upload_column, read_column = st.columns([3, 2])
+        with upload_column:
+            upload = st.file_uploader(
+                "사진 올리기", type=["png", "jpg", "jpeg"], key="upload_" + card["id"]
+            )
+        draft_key = "document_draft_" + card["id"]
+        with read_column:
+            read_clicked = st.button("글자 읽기", disabled=upload is None)
+            if read_clicked and upload is not None:
+                try:
+                    with st.spinner("사진에서 글자를 읽고 있습니다"):
+                        st.session_state[draft_key] = read_image(upload.getvalue())
+                except Exception as error:
+                    st.error(f"OCR 처리 실패 · {error}")
+        with st.expander("OCR 원문 확인·수정", expanded=read_clicked or not card.get("document")):
+            if upload is not None:
+                st.image(upload.getvalue(), caption="OCR 결과와 원본을 대조해 주세요.")
+            document = st.text_area(
+                "문서 내용 확인 및 수정", key=draft_key, value=card.get("document") or "", height=180
+            )
             if st.button("이 문서로 질문 분석 및 저장", type="primary"):
                 try:
                     with st.spinner("질문의 근거를 확인하고 있습니다"):
@@ -362,8 +371,10 @@ else:
                 for index, finding in enumerate(guidance["findings"]):
                     if index:
                         st.markdown('<hr class="document-row-divider">', unsafe_allow_html=True)
-                    with st.container():
+                    content, source = st.columns([3, 2])
+                    with content:
                         st.write(finding["explanation"])
+                    with source:
                         with st.expander("근거 원문 보기"):
                             st.text(finding["evidence"])
                 st.divider()
@@ -373,12 +384,20 @@ else:
                     st.info("추가로 추천할 질문을 찾지 못했습니다.")
                 for index, suggestion in enumerate(guidance["suggestions"]):
                     if index:
+                        st.markdown('<hr class="document-row-divider">', unsafe_allow_html=True)
+                    content, action = st.columns([3, 2])
+                    with content:
                         st.write(suggestion["text"])
                         st.caption(suggestion["reason"])
                         with st.expander("관련 문서 원문"):
                             st.text(suggestion["evidence"])
+                    with action:
                         added = any(q["text"] == suggestion["text"] for q in card["questions"])
-                        if st.button("추가됨" if added else "질문에 추가", key=f"suggestion_{card['id']}_{index}", disabled=added):
+                        if st.button(
+                            "추가됨" if added else "+ 질문에 추가",
+                            key=f"suggestion_{card['id']}_{index}",
+                            disabled=added,
+                        ):
                             card["questions"].append({
                                 "id": str(uuid4()), "text": suggestion["text"],
                                 "evidence": None, "confirmed": False,
