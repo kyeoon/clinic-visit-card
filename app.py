@@ -76,6 +76,7 @@ st.markdown(
     @media (min-width: 768px) {
         .stMainBlockContainer, section[data-testid="stMain"] .block-container {
             max-width: 640px;
+            padding-inline: 1.75rem;
         }
     }
     @media (max-width: 640px) {
@@ -115,6 +116,8 @@ st.markdown(
     .stMainBlockContainer, [data-testid="stMain"] .block-container, .main .block-container {
         background: #FCFBF8;
         min-height: 100vh;
+        height: auto;
+        flex-shrink: 0;
     }
     [role="tablist"] { display: flex !important; width: 100%; gap: .35rem; padding: .3rem; background: #EDF3EF; border-radius: .7rem; }
     [role="tablist"] [role="tab"] {
