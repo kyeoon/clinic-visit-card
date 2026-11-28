@@ -7,6 +7,14 @@ from urllib.request import Request, urlopen
 from pydantic import BaseModel, Field
 from pathlib import Path
 
+from shared_chat import has_failed_response
+
+
+def has_memo_instruction_echo(memo):
+    return any(phrase in memo for phrase in (
+        "경험만 정리한 메모", "불확실성을 보존", "AI의 진단 추측을 제외",
+    ))
+
 
 def load_sample():
     path = Path(__file__).parent / "samples" / "demo_case.json"
@@ -75,9 +83,7 @@ def validate_card(result, turns):
     if not memo or not all(memo):
         raise ValueError("환자 경험을 요약하지 못했습니다. 상담 내용을 확인하고 다시 생성해 주세요.")
     # Reject instruction echoes rather than saving them as a patient's experience.
-    if any(phrase in " ".join(memo) for phrase in (
-        "경험만 정리한 메모", "불확실성을 보존", "AI의 진단 추측을 제외",
-    )):
+    if has_memo_instruction_echo(" ".join(memo)):
         raise ValueError("모델이 증상 대신 안내 문구를 반환했습니다. 다시 생성해 주세요.")
     questions = []
     for item in result.questions:
@@ -125,6 +131,8 @@ def analyze_conversation(conversation, live=False):
         if not conversation.strip():
             raise ValueError("상담 기록을 입력해 주세요.")
         turns = conversation_turns(conversation)
+        if has_failed_response((turn["role"], turn["text"]) for turn in turns):
+            raise ValueError("상담 기록에 불러오지 못한 AI 답변이 있습니다. 전체 대화 원문을 붙여넣은 뒤 다시 생성해 주세요.")
         result = infer(
             "입력은 발화자(role)와 turn_id로 구분한 전체 대화이며 시간순입니다. "
             "patient는 환자의 직접 발화이고 assistant는 이전 AI의 질문/설명입니다. "

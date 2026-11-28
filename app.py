@@ -4,7 +4,7 @@ from copy import deepcopy
 
 import streamlit as st
 
-from analysis_backend import analyze_conversation, load_sample, match_document
+from analysis_backend import analyze_conversation, has_memo_instruction_echo, load_sample, match_document
 from ocr_backend import read_image
 from shared_chat import read_shared_chat
 from storage import load_card, save_card
@@ -26,12 +26,19 @@ def persist(card):
     st.rerun()
 
 
+def open_saved_conversation(card):
+    st.session_state[f"replace_card_{card['id']}"] = True
+    st.session_state.conversation = card["conversation"]
+
+
 card = deepcopy(st.session_state.card)
 if card and st.sidebar.checkbox(
     "현재 카드 대신 새 상담을 작성합니다", key=f"replace_card_{card['id']}"
 ):
     card = None
 if card is None:
+    if st.session_state.card:
+        st.caption("새 카드가 생성되면 현재 카드와 연결된 질문 및 문서가 교체됩니다.")
     if st.button("가상 상담 불러오기"):
         st.session_state.conversation = sample["conversation"]
     if live:
@@ -63,6 +70,12 @@ if card is None:
                 ],
             })
 else:
+    if has_memo_instruction_echo(card["memo"]):
+        st.warning("저장된 메모에 증상 대신 분석 안내 문구가 들어 있습니다. 상담 원문을 다시 분석해 주세요.")
+        if live:
+            st.button("저장된 상담으로 카드 다시 만들기", on_click=open_saved_conversation, args=(card,))
+        else:
+            st.caption("사이드바에서 실제 모델을 선택하면 저장된 상담을 다시 분석할 수 있습니다.")
     with st.expander("가져온 상담 원문"):
         st.text(card["conversation"])
     st.subheader("진료실에서 말할 내용")
