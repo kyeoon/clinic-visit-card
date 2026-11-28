@@ -52,6 +52,27 @@ class CardResult(BaseModel):
     questions: list[SourcedText]
 
 
+class QuestionResult(BaseModel):
+    questions: list[SourcedText]
+
+
+def extract_patient_questions(turns):
+    result = infer(
+        "한국어 상담의 환자 질문을 추출하세요. "
+        "각 patient 발화를 빠짐없이 읽고 환자가 알고 싶거나 판단을 요청한 내용을 질문으로 정리하세요. "
+        "이전 AI가 이미 답변했어도 반드시 남기세요. AI 답변은 의료진의 확인이 아닙니다. "
+        "AI가 환자에게 던진 질문, 인용한 질문, 단순 증상 진술은 제외하세요. "
+        "물음표나 번호가 없어도 질문 의도가 있으면 포함하세요. "
+        "한 발화에 경험과 질문이 섞이면 질문 부분을 추출하세요. "
+        "예: '사흘 쉬었는데 아파. 며칠 덜 써야 좋아질까?'에서 두 번째 문장이 질문입니다. "
+        "각 질문의 patient_quotes는 patient 발화의 정확한 연속 인용과 turn_id로 구성하세요. "
+        "생략된 대상을 이해할 때만 앞선 AI 질문을 context에 연결하세요. "
+        "AI의 예상 회복 기간이나 답을 질문에 끼워 넣지 마세요. 환자 질문이 없으면 questions=[]입니다.",
+        {"turns": turns}, QuestionResult,
+    )
+    return result.questions
+
+
 def conversation_turns(conversation):
     """Keep multiline turns intact; never infer an unlabelled speaker."""
     marker = re.compile(r"^\s*(환자|사용자|user|AI|assistant|ChatGPT)\s*[:：]\s*", re.M | re.I)
@@ -160,6 +181,8 @@ def analyze_conversation(conversation, live=False):
             "memo_items에는 진료실에서 말할 실제 경험을 주제별 짧은 항목으로 작성하세요. "
             "상담에 맞는 항목 제목과 내용을 한 줄에 작성하세요(예: 통증 강도: 10점 만점에 5점). "
             "같은 사실은 한 번만 쓰고, text에 번호나 turn_id 같은 출처 표기를 넣지 마세요. "
+            "회복 기간을 묻는 환자 질문은 questions에 넣으세요. "
+            "AI가 답한 예상 회복 기간(예: 3~7일)을 환자가 겪은 기간이나 메모로 옮기지 마세요. "
             "시작 시점, 부위, 양상, 강도, 동반 증상, 사용 이력을 빠뜨리지 마세요. "
             "각 항목의 patient_quotes에 환자 원문 인용을 하나 이상 넣으세요. "
             "각 인용은 환자 turn_id와 그 발화에서 연속으로 복사한 evidence입니다. "
@@ -201,12 +224,16 @@ def analyze_conversation(conversation, live=False):
                 CardResult, max_input_chars=12000,
             )
             validated = validate_card(result, turns)
+        result.questions = extract_patient_questions(turns)
+        validated = validate_card(result, turns)
         # Exact quotes establish provenance, not meaning. Review semantics separately.
         review = infer(
             "전체 대화와 카드 초안을 대조하는 검토자입니다. 다음 하나라도 있으면 valid=false와 issues를 반환하세요: "
             "환자에게서 확인되지 않은 AI 진단/조언을 사실로 채택, AI가 환자에게 한 질문을 환자의 질문으로 채택, "
             "증상 진술이나 인용문을 환자의 질문으로 오분류, 근거와 무관한 메모, 후속 정정 무시, "
             "명백한 주요 증상 누락, 안내 문구만 있는 메모, 문맥 인용 없이 짧은 답변의 의미 확정, "
+            "환자가 물은 회복 기간을 AI가 답했다는 이유로 질문에서 누락, "
+            "AI가 제시한 예상 회복 기간을 환자의 경험으로 메모에 기재, "
             "모호한 답변을 여러 증상의 확인으로 확대. "
             "물음표나 번호 유무로 판정하지 말고 환자의 실제 의도와 앞뒤 문맥을 확인하세요. "
             "환자가 직접 묻는 내용이 없다면 questions=[]가 올바릅니다. "

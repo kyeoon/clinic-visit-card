@@ -21,6 +21,21 @@ def item(text, turn_id=1, evidence=None):
 
 
 class ConversationTests(unittest.TestCase):
+    def setUp(self):
+        patcher = patch('analysis_backend.extract_patient_questions', return_value=[])
+        self.question_extractor = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_answered_question_is_retained(self):
+        text = '환자: 손목이 아파.\n환자: 며칠 덜 써야 좋아질까?\nAI: 3~7일 정도입니다.'
+        question = CardResult(memo_items=[], questions=[item('며칠 덜 써야 좋아질까?', 2)]).questions
+        self.question_extractor.return_value = question
+        draft = CardResult(memo_items=[item('손목이 아파.')], questions=[])
+        with patch('analysis_backend.infer', side_effect=[draft, CardReview(valid=True, issues=[])]):
+            memo, questions = analyze_conversation(text, live=True)
+        self.assertEqual(questions, ['며칠 덜 써야 좋아질까?'])
+        self.assertNotIn('3~7', memo)
+
     def test_grouped_memo_checks_every_patient_quote(self):
         entry = item('시작과 위치: 지난주부터 오른쪽 손목 중앙이 아픔', 1, '지난주부터')
         entry['patient_quotes'].append(dict(turn_id=3, evidence='손바닥 쪽 손목 중앙이 아파'))
