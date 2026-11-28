@@ -7,6 +7,8 @@ def get_engine():
     from paddleocr import PaddleOCR
     return PaddleOCR(
         lang="korean", ocr_version="PP-OCRv5", device="cpu",
+        # The CPU oneDNN backend cannot convert some PIR model attributes.
+        enable_mkldnn=False,
         use_doc_orientation_classify=False, use_doc_unwarping=False,
         use_textline_orientation=False,
     )
