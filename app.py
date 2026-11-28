@@ -75,6 +75,8 @@ else:
             st.error("메모를 입력해 주세요.")
 
     st.subheader("의료진에게 물어볼 질문")
+    if not card["questions"]:
+        st.info("상담에서 환자가 직접 물어본 질문이 없습니다. 궁금한 점은 아래에서 추가할 수 있습니다.")
     for question in card["questions"]:
         with st.container(border=True):
             st.write(question["text"])

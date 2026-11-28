@@ -1,7 +1,8 @@
-"""Fixed synthetic demonstration data. Replace this adapter for model inference."""
+"""Conversation analysis with role-separated context and source validation."""
 
 import json
 import os
+import re
 from urllib.request import Request, urlopen
 from pydantic import BaseModel, Field
 from pathlib import Path
@@ -12,9 +13,78 @@ def load_sample():
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+class ContextQuote(BaseModel):
+    turn_id: int
+    evidence: str = Field(min_length=1)
+
+
+class SourcedText(BaseModel):
+    text: str = Field(min_length=1)
+    turn_id: int
+    evidence: str = Field(min_length=1)
+
+
+    context: list[ContextQuote] = Field(default_factory=list)
+
+
+class CardReview(BaseModel):
+    valid: bool
+    issues: list[str]
+
+
 class CardResult(BaseModel):
-    memo: str = Field(min_length=1)
-    questions: list[str]
+    memo_items: list[SourcedText]
+    questions: list[SourcedText]
+
+
+def conversation_turns(conversation):
+    """Keep multiline turns intact; never infer an unlabelled speaker."""
+    marker = re.compile(r"^\s*(환자|사용자|user|AI|assistant|ChatGPT)\s*[:：]\s*", re.M | re.I)
+    matches = list(marker.finditer(conversation))
+    if not matches or conversation[:matches[0].start()].strip():
+        raise ValueError("각 발화 앞에 '환자:' 또는 'AI:'를 표시해 주세요.")
+    turns = []
+    for index, match in enumerate(matches):
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(conversation)
+        role = "patient" if match.group(1).lower() in {"환자", "사용자", "user"} else "assistant"
+        content = conversation[match.end():end].strip()
+        if content:
+            turns.append({"turn_id": index + 1, "role": role, "text": content})
+    if not any(turn["role"] == "patient" for turn in turns):
+        raise ValueError("환자가 직접 말한 내용을 찾지 못했습니다.")
+    return turns
+
+
+def validate_card(result, turns):
+    sources = {turn["turn_id"]: turn for turn in turns}
+    def checked(item):
+        evidence = item.evidence.strip()
+        source = sources.get(item.turn_id)
+        if not evidence or not source or source["role"] != "patient" or evidence not in source["text"]:
+            raise ValueError("분석 결과의 근거를 환자 원문에서 확인하지 못했습니다. 다시 생성해 주세요.")
+        for context in item.context:
+            parent = sources.get(context.turn_id)
+            if (not parent or parent["role"] != "assistant" or context.turn_id >= item.turn_id
+                    or not context.evidence.strip() or context.evidence.strip() not in parent["text"]):
+                raise ValueError("참고한 AI 문맥의 출처나 순서를 확인하지 못했습니다. 다시 생성해 주세요.")
+        if not item.text.strip():
+            raise ValueError("빈 분석 결과를 저장할 수 없습니다.")
+        return item.text.strip()
+
+    memo = [checked(item) for item in result.memo_items]
+    if not memo or not all(memo):
+        raise ValueError("환자 경험을 요약하지 못했습니다. 상담 내용을 확인하고 다시 생성해 주세요.")
+    # Reject instruction echoes rather than saving them as a patient's experience.
+    if any(phrase in " ".join(memo) for phrase in (
+        "경험만 정리한 메모", "불확실성을 보존", "AI의 진단 추측을 제외",
+    )):
+        raise ValueError("모델이 증상 대신 안내 문구를 반환했습니다. 다시 생성해 주세요.")
+    questions = []
+    for item in result.questions:
+        text = checked(item)
+        if text and text not in questions:
+            questions.append(text)
+    return " ".join(memo), questions
 
 
 class Answer(BaseModel):
@@ -27,10 +97,10 @@ class DocumentResult(BaseModel):
     answers: list[Answer]
 
 
-def infer(instruction, data, result_type):
+def infer(instruction, data, result_type, max_input_chars=6000):
     serialized = json.dumps(data, ensure_ascii=False)
-    if len(serialized) > 6000:
-        raise ValueError("입력은 한 번에 6,000자 이하로 줄여 주세요.")
+    if len(serialized) > max_input_chars:
+        raise ValueError(f"구조화된 입력이 {max_input_chars:,}자를 초과했습니다. 상담이나 문서를 줄여 주세요.")
     payload = {
         "model": os.getenv("OLLAMA_MODEL", "qwen3:8b"),
         "stream": False, "think": False,
@@ -54,13 +124,48 @@ def analyze_conversation(conversation, live=False):
     if live:
         if not conversation.strip():
             raise ValueError("상담 기록을 입력해 주세요.")
+        turns = conversation_turns(conversation)
         result = infer(
-            "환자와 AI 발화를 구분하여 환자가 직접 말한 경험만 말하기 메모로 정리하세요. "
-            "동일 사건에 대한 후속 정정을 반영하고 불확실성을 보존하세요. "
-            "AI의 진단 추측을 환자 사실로 옮기지 마세요. 환자가 물어본 질문을 questions에 추출하세요.",
-            conversation, CardResult,
+            "입력은 발화자(role)와 turn_id로 구분한 전체 대화이며 시간순입니다. "
+            "patient는 환자의 직접 발화이고 assistant는 이전 AI의 질문/설명입니다. "
+            "AI 발화는 짧은 답변, 지시어, 번호 없는 답변의 의미를 해석하는 문맥으로만 사용하세요. "
+            "AI의 진단 추측, 조언, 답하지 않은 질문은 환자의 사실이나 질문이 아닙니다. "
+            "memo_items에는 진료실에서 환자가 말할 실제 경험을 짧은 문장으로 작성하세요. "
+            "시작 시점, 부위, 양상, 강도, 동반 증상, 사용 이력을 빠뜨리지 마세요. "
+            "각 항목의 text는 환자가 실제로 확인한 내용이어야 하며 환자 turn_id와 "
+            "그 환자 발화에서 연속으로 복사한 evidence를 반드시 포함하세요. "
+            "문맥이 필요하면 context에 참고한 이전 AI 질문의 turn_id와 정확한 evidence를 넣으세요. "
+            "독립적으로 이해되는 환자 발화는 context=[]로 두세요. "
+            "예: AI '움직일 때 아픈가요?' / 환자 '네, 그때만요'는 '움직일 때만 아픕니다'로 "
+            "정리하고 환자의 답을 evidence로, AI 질문을 context로 연결하세요. "
+            "여러 질문 뒤의 '네'처럼 무엇을 확인했는지 모호하면 증상을 확정하지 말고 "
+            "메모에 추가 확인이 필요하다고 명시하세요. "
+            "동일 사건의 후속 정정은 최신 내용을 사용하고, 이전의 틀린 내용은 제외하세요. "
+            "진단이나 원인을 추측하지 마세요. '다른 증상 없음'을 저림·부종·열감 각각의 부재로 확장하지 마세요. "
+            "'경험을 정리한 메모입니다' 같은 안내나 작업 설명을 쓰지 마세요. "
+            "questions에는 환자 자신이 묻거나 궁금하다고 명시한 내용만 넣으세요. "
+            "증상 진술, 번호가 붙은 답변, 인용한 AI 질문은 질문이 아닙니다. "
+            "환자가 질문하지 않았다면 questions는 반드시 []입니다. 질문을 새로 제안하지 마세요. "
+            "예: '1. 손목이 아파 2. 다른 증상은 없어'는 메모이며 questions=[]입니다. "
+            "예: '언제 다시 방문해야 하나요?'는 근거를 그대로 연결한 질문입니다.",
+            {"turns": turns}, CardResult,
         )
-        return result.memo, [q.strip() for q in result.questions if q.strip()]
+        validated = validate_card(result, turns)
+        # Exact quotes establish provenance, not meaning. Review semantics separately.
+        review = infer(
+            "전체 대화와 카드 초안을 대조하는 검토자입니다. 다음 하나라도 있으면 valid=false와 issues를 반환하세요: "
+            "환자에게서 확인되지 않은 AI 진단/조언을 사실로 채택, AI가 환자에게 한 질문을 환자의 질문으로 채택, "
+            "증상 진술이나 인용문을 환자의 질문으로 오분류, 근거와 무관한 메모, 후속 정정 무시, "
+            "명백한 주요 증상 누락, 안내 문구만 있는 메모, 문맥 인용 없이 짧은 답변의 의미 확정, "
+            "모호한 답변을 여러 증상의 확인으로 확대. "
+            "물음표나 번호 유무로 판정하지 말고 환자의 실제 의도와 앞뒤 문맥을 확인하세요. "
+            "환자가 직접 묻는 내용이 없다면 questions=[]가 올바릅니다. "
+            "모든 내용이 환자 발화와 연결된 문맥으로 뒷받침되면 valid=true, issues=[]입니다.",
+            {"turns": turns, "draft": result.model_dump()}, CardReview, max_input_chars=12000,
+        )
+        if not review.valid or review.issues:
+            raise ValueError("카드의 내용과 환자 발화가 일치하는지 검증하지 못했습니다. 원문을 확인하고 다시 생성해 주세요.")
+        return validated
     sample = load_sample()
     if conversation.strip() != sample["conversation"].strip():
         raise ValueError("샘플 모드는 제공된 가상 상담만 처리합니다. 가상 상담을 다시 불러와 주세요.")
