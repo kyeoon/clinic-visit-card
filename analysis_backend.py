@@ -76,8 +76,16 @@ def validate_card(result, turns):
         for quote in item.patient_quotes:
             evidence = quote.evidence.strip()
             source = sources.get(quote.turn_id)
-            if not evidence or not source or source["role"] != "patient" or evidence not in source["text"]:
-                raise ValueError("분석 결과의 근거를 환자 원문에서 확인하지 못했습니다. 다시 생성해 주세요.")
+            detail = f"항목: {item.text} / 참조 발화: {quote.turn_id}"
+            if not source:
+                raise ValueError(f"환자 원문 검증 실패 — 존재하지 않는 발화 번호를 참조했습니다. {detail}")
+            if source["role"] != "patient":
+                raise ValueError(f"환자 원문 검증 실패 — AI 발화를 환자 근거로 참조했습니다. {detail}")
+            if not evidence or evidence not in source["text"]:
+                raise ValueError(
+                    f"환자 원문 검증 실패 — 모델의 인용이 해당 발화와 일치하지 않습니다. {detail}\n"
+                    f"모델 인용: {evidence!r}\n해당 환자 원문: {source['text']!r}"
+                )
         last_patient_turn = max(quote.turn_id for quote in item.patient_quotes)
         for context in item.context:
             parent = sources.get(context.turn_id)
