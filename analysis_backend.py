@@ -31,18 +31,15 @@ def load_sample():
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-class ContextQuote(BaseModel):
+class TurnQuote(BaseModel):
     turn_id: int
     evidence: str = Field(min_length=1)
 
 
 class SourcedText(BaseModel):
     text: str = Field(min_length=1)
-    turn_id: int
-    evidence: str = Field(min_length=1)
-
-
-    context: list[ContextQuote] = Field(default_factory=list)
+    patient_quotes: list[TurnQuote] = Field(min_length=1)
+    context: list[TurnQuote] = Field(default_factory=list)
 
 
 class CardReview(BaseModel):
@@ -76,13 +73,15 @@ def conversation_turns(conversation):
 def validate_card(result, turns):
     sources = {turn["turn_id"]: turn for turn in turns}
     def checked(item):
-        evidence = item.evidence.strip()
-        source = sources.get(item.turn_id)
-        if not evidence or not source or source["role"] != "patient" or evidence not in source["text"]:
-            raise ValueError("분석 결과의 근거를 환자 원문에서 확인하지 못했습니다. 다시 생성해 주세요.")
+        for quote in item.patient_quotes:
+            evidence = quote.evidence.strip()
+            source = sources.get(quote.turn_id)
+            if not evidence or not source or source["role"] != "patient" or evidence not in source["text"]:
+                raise ValueError("분석 결과의 근거를 환자 원문에서 확인하지 못했습니다. 다시 생성해 주세요.")
+        last_patient_turn = max(quote.turn_id for quote in item.patient_quotes)
         for context in item.context:
             parent = sources.get(context.turn_id)
-            if (not parent or parent["role"] != "assistant" or context.turn_id >= item.turn_id
+            if (not parent or parent["role"] != "assistant" or context.turn_id >= last_patient_turn
                     or not context.evidence.strip() or context.evidence.strip() not in parent["text"]):
                 raise ValueError("참고한 AI 문맥의 출처나 순서를 확인하지 못했습니다. 다시 생성해 주세요.")
         if not item.text.strip():
@@ -152,12 +151,14 @@ def analyze_conversation(conversation, live=False):
             "상담에 맞는 항목 제목과 내용을 한 줄에 작성하세요(예: 통증 강도: 10점 만점에 5점). "
             "같은 사실은 한 번만 쓰고, text에 번호나 turn_id 같은 출처 표기를 넣지 마세요. "
             "시작 시점, 부위, 양상, 강도, 동반 증상, 사용 이력을 빠뜨리지 마세요. "
-            "각 항목의 text는 환자가 실제로 확인한 내용이어야 하며 환자 turn_id와 "
-            "그 환자 발화에서 연속으로 복사한 evidence를 반드시 포함하세요. "
+            "각 항목의 patient_quotes에 환자 원문 인용을 하나 이상 넣으세요. "
+            "각 인용은 환자 turn_id와 그 발화에서 연속으로 복사한 evidence입니다. "
+            "시작 시점과 위치가 다른 발화에 있으면 두 인용을 따로 넣으세요. "
+            "인용문 안에서 여러 발화를 이어 붙이거나 말투를 바꾸지 마세요. "
             "문맥이 필요하면 context에 참고한 이전 AI 질문의 turn_id와 정확한 evidence를 넣으세요. "
             "독립적으로 이해되는 환자 발화는 context=[]로 두세요. "
             "예: AI '움직일 때 아픈가요?' / 환자 '네, 그때만요'는 '움직일 때만 아픕니다'로 "
-            "정리하고 환자의 답을 evidence로, AI 질문을 context로 연결하세요. "
+            "정리하고 환자의 답을 patient_quotes에, AI 질문을 context에 연결하세요. "
             "여러 질문 뒤의 '네'처럼 무엇을 확인했는지 모호하면 증상을 확정하지 말고 "
             "메모에 추가 확인이 필요하다고 명시하세요. "
             "동일 사건의 후속 정정은 최신 내용을 사용하고, 이전의 틀린 내용은 제외하세요. "
@@ -180,7 +181,8 @@ def analyze_conversation(conversation, live=False):
             "모호한 답변을 여러 증상의 확인으로 확대. "
             "물음표나 번호 유무로 판정하지 말고 환자의 실제 의도와 앞뒤 문맥을 확인하세요. "
             "환자가 직접 묻는 내용이 없다면 questions=[]가 올바릅니다. "
-            "모든 내용이 환자 발화와 연결된 문맥으로 뒷받침되면 valid=true, issues=[]입니다.",
+            "항목에 환자 인용이 여러 개라면 함께 검토하고, AI 문맥이 해당 환자 답변보다 앞서는지 확인하세요. "
+            "모든 내용이 연결된 환자 인용과 문맥으로 뒷받침되면 valid=true, issues=[]입니다.",
             {"turns": turns, "draft": result.model_dump()}, CardReview, max_input_chars=12000,
         )
         if not review.valid or review.issues:

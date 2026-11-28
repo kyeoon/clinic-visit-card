@@ -17,10 +17,20 @@ AI: 가만히 있을 때는 전혀 아프지 않아?
 
 
 def item(text, turn_id=1, evidence=None):
-    return dict(text=text, turn_id=turn_id, evidence=evidence or text)
+    return dict(text=text, patient_quotes=[dict(turn_id=turn_id, evidence=evidence or text)])
 
 
 class ConversationTests(unittest.TestCase):
+    def test_grouped_memo_checks_every_patient_quote(self):
+        entry = item('시작과 위치: 지난주부터 오른쪽 손목 중앙이 아픔', 1, '지난주부터')
+        entry['patient_quotes'].append(dict(turn_id=3, evidence='손바닥 쪽 손목 중앙이 아파'))
+        result = CardResult(memo_items=[entry], questions=[])
+        turns = conversation_turns(WRIST)
+        self.assertEqual(validate_card(result, turns), (entry['text'], []))
+        result.memo_items[0].patient_quotes[1].turn_id = 1
+        with self.assertRaisesRegex(ValueError, '환자 원문'):
+            validate_card(result, turns)
+
     def test_multiline_roles_and_order(self):
         turns = conversation_turns(WRIST)
         self.assertEqual([t['turn_id'] for t in turns], [1, 2, 3, 4, 5])
