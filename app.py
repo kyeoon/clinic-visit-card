@@ -50,7 +50,7 @@ st.markdown(
     [data-testid="stMain"] h3 { font-size: clamp(1.25rem, 3vw, 1.55rem); line-height: 1.4; }
     [data-testid="stMain"] [data-testid="stMarkdownContainer"] p,
     [data-testid="stMain"] [data-testid="stMarkdownContainer"] li {
-        font-size: 1.125rem;
+        font-size: 1.2rem;
         line-height: 1.75;
         overflow-wrap: anywhere;
     }
@@ -77,6 +77,19 @@ st.markdown(
             padding: 2.5rem 1rem 3rem;
         }
     }
+    [data-baseweb="tab-list"] { width: 100%; gap: .4rem; }
+    [data-baseweb="tab"] { flex: 1; justify-content: center; border-radius: .6rem; }
+    [data-baseweb="tab"][aria-selected="true"] { background: #DFEEE5; color: #23483A; }
+    button p, label p { font-size: 1.05rem !important; }
+    [data-testid="stSidebar"] [data-testid="stButton"] button {
+        background: transparent;
+        border-color: transparent;
+        color: #326653;
+        font-weight: 700;
+    }
+    [data-testid="stSidebar"] [data-testid="stButton"] button:hover {
+        background: #DFEEE5;
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -94,6 +107,7 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
+st.session_state.setdefault("active_editor", None)
 if "card" not in st.session_state:
     st.session_state.card = load_card()
 
@@ -101,6 +115,7 @@ if "card" not in st.session_state:
 def persist(card):
     save_card(card)
     st.session_state.card = card
+    st.session_state.active_editor = None
     st.session_state.new_card = False
     st.session_state.pending_card_id = card["id"]
     st.rerun()
@@ -124,8 +139,21 @@ def select_card():
     st.session_state.new_card = False
 
 
+def open_editor(editor_id):
+    st.session_state.active_editor = editor_id
+
+
+def close_editor():
+    st.session_state.active_editor = None
+
+
+def editor_button(label, editor_id):
+    st.button(label, key="open_" + editor_id, on_click=open_editor, args=(editor_id,))
+    return st.session_state.get("active_editor") == editor_id
+
+
 def render_question(card, question, *, completed_group=False):
-    with st.container():
+    with st.container(border=True):
         st.write(question["text"])
         st.caption("해결 완료" if question.get("resolved") else "확인할 질문")
         if question["evidence"]:
@@ -138,7 +166,7 @@ def render_question(card, question, *, completed_group=False):
             if st.button(label, key="confirm_" + question["id"]):
                 question["confirmed"] = not question["confirmed"]
                 persist(card)
-        with (st.container() if completed_group else st.expander("답변 메모 및 질문 수정")):
+        if editor_button("답변 메모 및 질문 수정", "question_" + question["id"]):
             with st.form("answer_" + question["id"]):
                 answer_note = st.text_area("진료 때 들은 답 메모", key="answer_note_" + question["id"], value=question.get("answer_note", ""), help="사용자가 직접 작성한 기록입니다. 의료 문서 원문과 구분하여 보관합니다.")
                 resolved = st.checkbox("해결 완료", key="resolved_" + question["id"], value=question.get("resolved", False))
@@ -153,6 +181,7 @@ def render_question(card, question, *, completed_group=False):
                             question.update(text=edited.strip(), evidence=None, confirmed=False, explanation=None, resolved=False)
                         persist(card)
                     st.error("질문을 입력해 주세요.")
+            st.button("취소", key="cancel_" + question["id"], on_click=close_editor)
 
 
 
@@ -169,7 +198,7 @@ if saved_cards:
         placeholder="열 카드 선택", format_func=titles.__getitem__,
         key="card_picker", on_change=select_card,
     )
-st.sidebar.button("새 카드 만들기", on_click=start_card)
+st.sidebar.button("+ 새 카드 만들기", on_click=start_card)
 card = None if st.session_state.get("new_card") else deepcopy(st.session_state.card)
 if card is None:
     st.caption("새 카드는 별도로 보관됩니다. 기존 카드와 문서는 유지됩니다.")
@@ -207,7 +236,7 @@ if card is None:
             })
 else:
     st.subheader(card.get("title", "저장된 진료 카드"))
-    with st.expander("카드 이름 수정"):
+    if editor_button("카드 이름 수정", "title_" + card["id"]):
         with st.form("title_" + card["id"]):
             edited_title = st.text_input("카드 이름", value=card.get("title", "진료 카드"))
             if st.form_submit_button("이름 저장"):
@@ -215,6 +244,7 @@ else:
                     card["title"] = edited_title.strip()
                     persist(card)
                 st.error("카드 이름을 입력해 주세요.")
+        st.button("취소", key="cancel_title", on_click=close_editor)
     st.download_button("카드 내보내기 · 인쇄용 HTML", export_html(card), file_name="clinic-card-" + card["id"][:8] + ".html", mime="text/html")
     st.caption("다운로드한 파일을 브라우저에서 열면 인쇄하거나 PDF로 저장할 수 있습니다.")
     if has_memo_instruction_echo(card["memo"]):
@@ -229,7 +259,7 @@ else:
         if lines:
             escaped = [re.sub(r"([\\`*_{}\[\]()<>#+.!|~&-])", r"\\\1", line) for line in lines]
             st.markdown("\n".join(f"- {line}" for line in escaped))
-        with st.expander("메모 수정"):
+        if editor_button("메모 수정", "memo_" + card["id"]):
             with st.form("memo_" + card["id"]):
                 memo = st.text_area("말하기 메모", value="\n".join(lines), help="한 줄에 한 항목씩 작성해 주세요.")
                 if st.form_submit_button("메모 저장"):
@@ -238,6 +268,7 @@ else:
                         card["memo"] = "\n".join(edited)
                         persist(card)
                     st.error("메모를 입력해 주세요.")
+            st.button("취소", key="cancel_memo", on_click=close_editor)
 
         st.divider()
         st.subheader("의료진에게 물어볼 질문")
