@@ -2,3 +2,8 @@
 __pycache__/
 .env
 data/
+
+# Shared-chat diagnostics may contain consultation text.
+share-debug*.png
+share-debug*.html
+share-debug*.json
