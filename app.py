@@ -6,6 +6,7 @@ import streamlit as st
 
 from analysis_backend import analyze_conversation, load_sample, match_document
 from ocr_backend import read_image
+from shared_chat import read_shared_chat
 from storage import load_card, save_card
 
 
@@ -33,6 +34,18 @@ if card and st.sidebar.checkbox(
 if card is None:
     if st.button("가상 상담 불러오기"):
         st.session_state.conversation = sample["conversation"]
+    if live:
+        with st.expander("ChatGPT 공유 링크로 상담 가져오기"):
+            share_url = st.text_input("공유 링크", placeholder="https://chatgpt.com/share/…")
+            if st.button("대화 가져오기"):
+                try:
+                    with st.spinner("공유 대화를 읽고 있습니다"):
+                        conversation = read_shared_chat(share_url)
+                except ValueError as error:
+                    st.error(str(error))
+                else:
+                    st.session_state.conversation = conversation
+                    st.success("가져온 대화의 화자와 순서를 확인한 뒤 카드를 만들어 주세요.")
     conversation = st.text_area("상담 기록", key="conversation", height=230)
     if st.button("진료 준비 카드 만들기", type="primary"):
         try:
