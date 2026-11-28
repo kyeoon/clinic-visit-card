@@ -102,6 +102,11 @@ st.markdown(
     [data-testid="stSidebar"] [data-testid="stButton"] button:hover {
         background: #DFEEE5;
     }
+    [data-testid="stMain"] hr.document-row-divider {
+        margin: 0;
+        border: 0;
+        border-top: 1px solid #DCE3DB;
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -291,9 +296,7 @@ else:
             st.info("상담에서 환자가 직접 물어본 질문이 없습니다. 궁금한 점은 아래에서 추가할 수 있습니다.")
         pending = [question for question in card["questions"] if not question.get("resolved")]
         resolved = [question for question in card["questions"] if question.get("resolved")]
-        for index, question in enumerate(pending):
-            if index:
-                st.divider()
+        for question in pending:
             render_question(card, question)
 
         with st.form("new_question_" + card["id"], clear_on_submit=True):
@@ -356,16 +359,20 @@ else:
             guidance = card.get("guidance")
             if guidance:
                 st.subheader("문서에 기록된 내용")
-                for finding in guidance["findings"]:
-                    st.write(finding["explanation"])
-                    with st.expander("근거 원문"):
-                        st.text(finding["evidence"])
+                for index, finding in enumerate(guidance["findings"]):
+                    if index:
+                        st.markdown('<hr class="document-row-divider">', unsafe_allow_html=True)
+                    with st.container():
+                        st.write(finding["explanation"])
+                        with st.expander("근거 원문 보기"):
+                            st.text(finding["evidence"])
+                st.divider()
                 st.subheader("의료진에게 확인할 질문 후보")
                 st.caption("필요한 질문을 선택해 목록에 추가하세요.")
                 if not guidance["suggestions"]:
                     st.info("추가로 추천할 질문을 찾지 못했습니다.")
                 for index, suggestion in enumerate(guidance["suggestions"]):
-                    with st.container():
+                    if index:
                         st.write(suggestion["text"])
                         st.caption(suggestion["reason"])
                         with st.expander("관련 문서 원문"):
