@@ -176,6 +176,21 @@ class DocumentGuidance(BaseModel):
     suggestions: list[SuggestedQuestion] = Field(max_length=3)
 
 
+def resolve_ocr_quote(document, evidence):
+    evidence = evidence.strip()
+    if not evidence:
+        return None
+    if evidence in document:
+        return evidence
+    indexed_chars = [(index, char) for index, char in enumerate(document) if not char.isspace()]
+    compact_document = "".join(char for _, char in indexed_chars)
+    compact_quote = "".join(evidence.split())
+    start = compact_document.find(compact_quote)
+    if start < 0 or compact_document.find(compact_quote, start + 1) >= 0:
+        return None
+    return document[indexed_chars[start][0]:indexed_chars[start + len(compact_quote) - 1][0] + 1]
+
+
 def suggest_document_questions(document, questions):
     if not document.strip():
         raise ValueError("문서를 먼저 저장해 주세요.")
@@ -196,8 +211,10 @@ def suggest_document_questions(document, questions):
         data, DocumentGuidance,
     )
     for entry in [*result.findings, *result.suggestions]:
-        if not entry.evidence.strip() or entry.evidence not in document:
+        original = resolve_ocr_quote(document, entry.evidence)
+        if original is None:
             raise ValueError("문서 설명 또는 추천 질문의 근거를 원문에서 확인하지 못했습니다.")
+        entry.evidence = original
     seen = {q.strip() for q in existing}
     unique = []
     for suggestion in result.suggestions:
