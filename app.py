@@ -23,7 +23,7 @@ st.markdown(
             "Noto Sans KR", system-ui, sans-serif;
     }
     .stMainBlockContainer, section[data-testid="stMain"] .block-container {
-        max-width: 52rem;
+        max-width: 480px;
         padding-top: 3rem;
         padding-bottom: 4rem;
     }
@@ -93,19 +93,18 @@ st.markdown(
         color: #172E2B;
         white-space: pre-wrap;
     }
-    [data-testid="stSidebar"] [data-testid="stButton"] button {
-        background: transparent;
-        border-color: transparent;
-        color: #326653;
-        font-weight: 700;
-    }
-    [data-testid="stSidebar"] [data-testid="stButton"] button:hover {
-        background: #DFEEE5;
-    }
     [data-testid="stMain"] hr.document-row-divider {
         margin: 0;
         border: 0;
         border-top: 1px solid #DCE3DB;
+    }
+    [data-testid="stMain"] [role="tabpanel"] [data-testid="stHorizontalBlock"] {
+        flex-direction: column;
+        gap: .5rem;
+    }
+    [data-testid="stMain"] [role="tabpanel"] [data-testid="stHorizontalBlock"] > div {
+        width: 100%;
+        flex: 0 0 auto;
     }
     </style>
     """,
@@ -207,18 +206,17 @@ def render_question(card, question, *, completed_group=False):
 
 if "pending_card_id" in st.session_state:
     st.session_state.card_picker = st.session_state.pop("pending_card_id")
-st.sidebar.header("카드 보관함")
 saved_cards = list_cards()
 if saved_cards:
     titles = {item["id"]: item.get("title") or "저장된 카드 " + item["id"][:8] for item in saved_cards}
     if "card_picker" not in st.session_state:
         st.session_state.card_picker = st.session_state.card["id"]
-    st.sidebar.selectbox(
+    st.selectbox(
         "보관한 카드", list(titles), index=None,
         placeholder="열 카드 선택", format_func=titles.__getitem__,
         key="card_picker", on_change=select_card,
     )
-st.sidebar.button("+ 새 카드 만들기", on_click=start_card)
+st.button("+ 새 카드 만들기", on_click=start_card, type="primary")
 card = None if st.session_state.get("new_card") else deepcopy(st.session_state.card)
 if card is None:
     st.caption("새 카드는 별도로 보관됩니다. 기존 카드와 문서는 유지됩니다.")
