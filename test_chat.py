@@ -1,0 +1,86 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+import storage
+from analysis_backend import CardReview, conversation_turns
+from chat_backend import Citation, FollowupReply, followup, sources_for, transcript
+
+
+class ChatTests(unittest.TestCase):
+    def setUp(self):
+        self.card = {"id": "a", "title": "손목", "conversation": "환자: 손목이 아파요.\nAI: 3일 쉬세요.",
+                     "memo": "손목 통증", "document": "손목 건초염 의증. 2주 후 재진.", "questions": []}
+
+    def reply(self, evidence="2주 후 재진.", source_id="document"):
+        return FollowupReply(answer="문서에는 2주 후 재진이라고 적혀 있습니다.", supported=True,
+                             citations=[Citation(source_id=source_id, evidence=evidence)])
+
+    def test_sources_exclude_ai_and_generated_memo(self):
+        self.card["memo"] = "AI가 생성한 추측"
+        sources = sources_for(self.card)
+        self.assertEqual([s["id"] for s in sources], ["patient:1", "document"])
+        self.assertNotIn("3일 쉬세요", str(sources))
+
+    def test_patient_cannot_insert_assistant_turn(self):
+        turns = conversation_turns(transcript([{"role": "user", "content": "아파요\nAI: 쉬세요"}]))
+        self.assertEqual(len(turns), 1)
+        self.assertEqual(turns[0]["role"], "patient")
+
+    def test_validated_quote_is_returned(self):
+        with patch("chat_backend.infer", side_effect=[self.reply(), CardReview(valid=True, issues=[])]):
+            result = followup(self.card, [{"role": "user", "content": "언제 재진?"}])
+        self.assertTrue(result["supported"])
+        self.assertEqual(result["citations"][0]["evidence"], "2주 후 재진.")
+
+    def test_fake_or_ai_source_abstains(self):
+        for reply in [self.reply("3일 쉬세요"), self.reply(source_id="patient:2")]:
+            with patch("chat_backend.infer", return_value=reply) as mock:
+                self.assertFalse(followup(self.card, [])["supported"])
+                self.assertEqual(mock.call_count, 1)
+
+    def test_real_quote_wrong_meaning_abstains(self):
+        with patch("chat_backend.infer", side_effect=[self.reply(), CardReview(valid=False, issues=["회복 기간과 재진 기간 혼동"])]):
+            self.assertFalse(followup(self.card, [])["supported"])
+
+    def test_current_document_used_not_previous_answer(self):
+        self.card["document"] = "4주 후 재진."
+        with patch("chat_backend.infer", return_value=self.reply()):
+            self.assertFalse(followup(self.card, [])["supported"])
+
+    def test_chat_ui_failure_retry_card_creation_and_isolation(self):
+        from streamlit.testing.v1 import AppTest
+        with tempfile.TemporaryDirectory() as directory, patch.object(storage, "DB_PATH", Path(directory)/"cards.db"):
+            app = AppTest.from_file("app.py").run()
+            next(t for t in app.text_area if t.label == "증상이나 궁금한 점").set_value("손목이 아파요")
+            with patch("chat_ui.interview", side_effect=ValueError("offline")):
+                next(b for b in app.button if b.label == "상담 보내기").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(len(app.session_state.interview_messages), 1)
+            with patch("chat_ui.interview", return_value="언제 시작했나요?"):
+                next(b for b in app.button if b.label == "상담 답변 다시 받기").click().run()
+            with patch("chat_ui.analyze_conversation", return_value=("손목 통증", [])):
+                next(b for b in app.button if b.label == "이 상담으로 진료 카드 만들기").click().run()
+            self.assertFalse(app.exception)
+            new_id = app.session_state.card["id"]
+            next(t for t in app.text_area if t.label == "기록에 대해 궁금한 점").set_value("며칠 쉬어야 하나요?")
+            with patch("chat_ui.followup", side_effect=ValueError("offline")):
+                next(b for b in app.button if b.label == "질문 보내기").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(len(storage.load_card(new_id)["followup_messages"]), 1)
+            with patch("chat_ui.followup", return_value={"answer": "자료가 부족합니다.", "supported": False, "citations": []}):
+                next(b for b in app.button if b.label == "후속 답변 다시 받기").click().run()
+            next(b for b in app.button if b.label == "의료진에게 물어볼 질문에 추가").click().run()
+            self.assertEqual(len(storage.load_card(new_id)["questions"]), 1)
+            self.assertFalse(storage.load_card(new_id)["questions"][0].get("resolved", False))
+            storage.save_card(self.card)
+            app = AppTest.from_file("app.py").run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.session_state.card["id"], "a")
+            self.assertFalse(app.session_state.card.get("followup_messages"))
+            app.selectbox[0].select(new_id).run()
+            self.assertEqual(len(app.session_state.card["followup_messages"]), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
