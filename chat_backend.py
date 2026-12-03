@@ -1,6 +1,13 @@
 """Interview and source-grounded follow-up; uses the existing Ollama adapter."""
+import os
 from pydantic import BaseModel, Field
 from analysis_backend import infer, CardReview, conversation_turns, resolve_ocr_quote
+from retrieval import retrieve
+
+
+class Answerability(BaseModel):
+    answerable: bool
+    reason: str
 
 
 class InterviewReply(BaseModel):
@@ -61,9 +68,29 @@ def sources_for(card):
     return sources
 
 
-def followup(card, messages):
+def followup(card, messages, mode=None, trace=None):
+    mode = mode or os.getenv("FOLLOWUP_MODE", "A")
+    if mode not in {"A", "B", "C"}:
+        raise ValueError("mode must be A, B or C")
     sources = sources_for(card)
+    if mode in {"B", "C"}:
+        query = " ".join(m["content"] for m in messages[-4:] if m["role"] == "user")
+        sources = retrieve(sources, query)
     data = {"sources": sources, "messages": messages[-12:]}
+    fallback = {"answer": "현재 카드의 상담 기록과 저장 문서만으로는 답을 확인할 수 없습니다. 이 질문을 의료진에게 물어볼 질문으로 추가해 확인해 주세요.", "supported": False, "citations": []}
+    if trace is not None:
+        trace.update(sources=sources, source_chars=sum(len(s["text"]) for s in sources))
+    if mode == "C":
+        decision = infer(
+            "현재 마지막 질문에 sources만으로 답할 수 있는지 판단하세요. 이전 AI 답변은 근거가 아닙니다. "
+            "관련 주제라는 이유만으로 답변 가능으로 판단하지 마세요. 재진 기간과 회복 기간은 다릅니다. "
+            "의증, 정정, 상충을 고려하고 자료에 없는 구체적 지시가 필요하면 answerable=false입니다.",
+            data, Answerability, max_input_chars=16000,
+        )
+        if trace is not None:
+            trace["answerability"] = decision.model_dump()
+        if not decision.answerable:
+            return fallback
     result = infer(
         "현재 카드의 자료로만 후속 질문에 답하세요. sources는 출처별로 분리되어 있습니다. "
         "환자 발화와 답변 메모는 환자의 기록이지 확정 진단 문서가 아닙니다. "
