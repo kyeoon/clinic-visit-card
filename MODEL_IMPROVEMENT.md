@@ -87,6 +87,8 @@ python train_gate.py --dataset data/klue_gate_auto_v1/automatic.jsonl --output d
 
 프롬프트 토큰은 loss에서 제외하고 JSON 답변만 학습합니다. 검증 loss가 가장 낮은 체크포인트를 선택해 `data/gate-run1/adapter`로 저장합니다. 데이터 해시·기반 모델 버전·설정은 `training_metadata.json`에 기록됩니다. 처음에는 모델 다운로드가 필요합니다. 재현 실험은 `--revision`과 `GATE_REVISION`에 같은 모델 commit을 지정하세요.
 
+체크포인팅은 Trainer에서만 설정하며 `use_reentrant=False`를 명시합니다. 동결된 임베딩 출력이 gradient를 요구하지 않아도 LoRA 파라미터까지 역전파가 연결되도록 하기 위함입니다. 시작 시 학습 가능한 파라미터 수를 출력합니다. CPU 회귀 테스트는 동결된 입력 뒤의 어댑터 가중치가 갱신되는지 검사하며, 실제 4-bit GPU 학습 성공 여부는 서버의 시험 학습으로 확인해야 합니다.
+
 ## 5. 동일 모델의 학습 전후 비교
 
 학습 프로세스 종료 후 각각 별도 프로세스로 실행하여 GPU 메모리를 반환합니다. HF 기반 모델과 adapter 모델 모두 동일한 test 원문/질문/출력 스키마를 사용합니다.

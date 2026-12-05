@@ -6,6 +6,8 @@ from pathlib import Path
 from gate_data import read_examples, messages_for
 from gate_model import prompt_messages
 
+CHECKPOINTING_KWARGS = {"use_reentrant": False}
+
 
 def encode_example(row, tokenizer, max_length):
     prompt = tokenizer.apply_chat_template(prompt_messages(row["sources"], messages_for(row)),
@@ -53,9 +55,14 @@ def run():
             bnb_4bit_use_double_quant=True, bnb_4bit_compute_dtype=dtype))
     resolved_revision = getattr(model.config, "_commit_hash", None)
     model.config.use_cache = False
-    model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=True)
+    # Trainer owns checkpointing configuration. Frozen embeddings do not supply
+    # grad-requiring inputs, so use the non-reentrant implementation explicitly.
+    model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=False)
     model = get_peft_model(model, LoraConfig(r=16, lora_alpha=32, lora_dropout=0.05,
                                            target_modules="all-linear", task_type="CAUSAL_LM"))
+    if not any(parameter.requires_grad for parameter in model.parameters()):
+        raise RuntimeError("학습 가능한 LoRA 파라미터가 없습니다.")
+    model.print_trainable_parameters()
 
     def collate(features):
         width = max(len(f["input_ids"]) for f in features)
@@ -66,6 +73,7 @@ def run():
         max_steps=args.max_steps, per_device_train_batch_size=1, per_device_eval_batch_size=1,
         gradient_accumulation_steps=8, learning_rate=2e-4, warmup_ratio=0.1,
         gradient_checkpointing=True, bf16=dtype == torch.bfloat16, fp16=dtype == torch.float16,
+        gradient_checkpointing_kwargs=CHECKPOINTING_KWARGS.copy(),
         eval_strategy="epoch", save_strategy="epoch", save_total_limit=2, load_best_model_at_end=True,
         metric_for_best_model="eval_loss", greater_is_better=False, logging_steps=1,
         report_to="none", seed=42, data_seed=42)
