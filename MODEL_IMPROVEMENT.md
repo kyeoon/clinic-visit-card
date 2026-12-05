@@ -47,32 +47,21 @@ Qwen3-4B의 **답변 가능 여부와 근거 선택**을 QLoRA로 학습합니�
 
 HF/adapter 판정에서 선택한 원문만 답변 생성 단계에 전달합니다. 존재하지 않는 ID, 중복 ID, 판정과 근거의 불일치는 실패 처리합니다. 모델 오류를 임의의 의료 답변으로 대체하지 않습니다.
 
-## 3. 검수된 학습 자료 준비
+## 3. 공개 정답 기반 자동 검증 자료 준비
 
-새 가상 문서를 자동으로 만들지 않습니다. 사용 권한이 확인된 공개 문서나 비식별·사용 허가된 자료를 확보하고, 문서별 질문·답변 가능 여부·정확한 근거를 검수해야 합니다. 현재 평가 사례만으로는 독립적인 학습/검증/테스트를 충족할 수 없습니다.
-
-기존 평가 자료를 검토용 형식으로 변환할 수 있습니다:
+현재 기본 경로는 사람의 개별 승인 없이 KLUE-MRC의 원본 정답을 사용합니다. [PUBLIC_GATE_DATA.md](PUBLIC_GATE_DATA.md)에 선별 기준과 한계를 설명했습니다.
 
 ```bash
-python prepare_gate_data.py --dataset data/followup_eval_v2.jsonl --output data/gate-test-draft.jsonl
+python -m pip install -r requirements-data.txt
+python build_public_gate_data.py --output data/klue_gate_auto_v1
+python gate_data.py data/klue_gate_auto_v1/automatic.jsonl
 ```
 
-이 명령은 기존 문서와 질문을 변환할 뿐이며 `reviewed=false`, `split=test`로 내보냅니다. 정답은 자동으로 확정하지 않습니다. 기존 테스트 문서를 train으로 옮기지 마세요. 학습용 자료는 별도로 마련하여 아래 형식의 JSONL에 합칩니다.
+원문 버전과 해시를 고정하고 문서별로 분할합니다. 원본 정답 위치가 정확히 일치하고 모든 정답 주석이 같은 한 문장에 연결되는 단순 유형만 양성으로 사용합니다. 음성은 원본의 답변 불가 라벨을 유지합니다. 사람 검수를 뜻하는 `reviewed`는 false이며 자동 검증 기록을 따로 저장합니다. 학습 파일 로더에서도 변환 검사를 반복합니다.
 
-```json
-{"id":"unique-question-id","scenario_id":"case-id","document_id":"source-document-id","split":"train","reviewed":true,"provenance":"출처 URL/문서 식별자 및 사용 허가·라이선스","question":"문서로 확인할 질문","sources":[{"kind":"사용자가 확인한 OCR 문서","text":"원문의 실제 문장"}],"target":{"answerable":false,"evidence_ids":[]}}
-```
+이 검사는 근거의 의미적 충분성을 보장하지 않습니다. 근거 ID는 정답 위치 기반의 대리 라벨이며, 자동 검사 통과를 사람 검수 완료라고 표현하지 마세요. 범용 독해 실험 결과와 기존 의료 평가 결과는 구분합니다. 기존 임상 테스트 9개는 학습에 넣지 않습니다.
 
-위 행은 형식 설명용이며 학습 사례가 아닙니다. `sources` 배열 순서대로 `s1`, `s2`를 부여합니다. 선택 필드 `history`는 `role`과 `content`를 가진 대화 목록입니다. AI 발화는 문맥일 뿐 근거가 아닙니다.
-
-- 같은 문서에서 만든 질문 변형들은 같은 split에 둡니다. 문서/시나리오 ID 또는 전체 원문이 같은데 split이 다르면 검사에서 거절합니다.
-- train, validation에는 각각 답변 가능/불가능 사례가 모두 필요합니다. test는 학습·설정 조정에 사용하지 않습니다.
-- 회복 기간과 재진 시점 혼동, 의증과 확정 혼동, 답이 없는 질문, 부정·정정·상충 사례를 포함합니다. 수량보다 실제 실패 유형을 다루는 정확한 라벨이 우선입니다.
-- 동일 문서의 일부만 잘라 담는 경우도 같은 `document_id`를 유지하세요. 자동 검사만으로 모든 의미적 중복을 찾아내지는 못합니다.
-
-```bash
-python gate_data.py data/gate-reviewed.jsonl
-```
+직접 검수한 별도 자료는 기존 `reviewed=true` 형식으로도 사용할 수 있습니다. 아무 미검수 JSON에 자동 통과 표시만 붙이면 허용되는 것은 아닙니다. 원본 주석·판정·근거를 재검사합니다.
 
 ## 4. GPU 서버에서 학습
 
@@ -90,10 +79,10 @@ GPU에서 앱/Ollama와 학습을 동시에 돌리지 마세요. Ollama에 로�
 
 ```bash
 # 먼저 짧은 실행으로 환경 확인 (품질 평가용 모델 아님)
-python train_gate.py --dataset data/gate-reviewed.jsonl --output data/gate-smoke --max-steps 2
+python train_gate.py --dataset data/klue_gate_auto_v1/automatic.jsonl --output data/gate-smoke --max-steps 2
 
 # 본 학습: NF4 4-bit, LoRA r=16, alpha=32, batch=1, accumulation=8
-python train_gate.py --dataset data/gate-reviewed.jsonl --output data/gate-run1 --epochs 3
+python train_gate.py --dataset data/klue_gate_auto_v1/automatic.jsonl --output data/gate-run1 --epochs 3
 ```
 
 프롬프트 토큰은 loss에서 제외하고 JSON 답변만 학습합니다. 검증 loss가 가장 낮은 체크포인트를 선택해 `data/gate-run1/adapter`로 저장합니다. 데이터 해시·기반 모델 버전·설정은 `training_metadata.json`에 기록됩니다. 처음에는 모델 다운로드가 필요합니다. 재현 실험은 `--revision`과 `GATE_REVISION`에 같은 모델 commit을 지정하세요.
@@ -103,8 +92,8 @@ python train_gate.py --dataset data/gate-reviewed.jsonl --output data/gate-run1 
 학습 프로세스 종료 후 각각 별도 프로세스로 실행하여 GPU 메모리를 반환합니다. HF 기반 모델과 adapter 모델 모두 동일한 test 원문/질문/출력 스키마를 사용합니다.
 
 ```bash
-GATE_DEVICE=cuda python evaluate_gate.py --dataset data/gate-reviewed.jsonl --output data/gate-before.jsonl
-GATE_DEVICE=cuda python evaluate_gate.py --dataset data/gate-reviewed.jsonl --adapter data/gate-run1/adapter --output data/gate-after.jsonl
+GATE_DEVICE=cuda python evaluate_gate.py --dataset data/klue_gate_auto_v1/automatic.jsonl --output data/gate-before.jsonl
+GATE_DEVICE=cuda python evaluate_gate.py --dataset data/klue_gate_auto_v1/automatic.jsonl --adapter data/gate-run1/adapter --output data/gate-after.jsonl
 ```
 
 비교 지표는 오류를 포함한 답변 가능 판정 정확도, 답변 가능 사례의 근거 ID 집합 일치율, 오답 허용률(false positive), 과잉 거절률(false negative), 출력 오류 수입니다. 오류는 별도 집계하며 정답으로 처리하지 않습니다. 시간에는 첫 모델 로딩이 포함되므로 순수 추론 속도로 해석하지 마세요. 개선되지 않으면 기존 판정 모델을 유지합니다.

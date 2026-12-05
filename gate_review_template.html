@@ -1,0 +1,41 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>학습 데이터 검토 · KLUE-MRC</title>
+<style>body{font:17px/1.7 'Malgun Gothic',sans-serif;color:#203834;background:#f5f8f7;max-width:1050px;margin:32px auto;padding:0 20px}h1{font-size:28px}h2{font-size:23px}button,select,input,textarea{font:inherit}button{padding:8px 14px;border:1px solid #b8ccc6;border-radius:6px;background:white;cursor:pointer;margin:4px}button.primary{background:#246956;color:white}article{background:white;padding:24px;border-radius:10px;margin:16px 0}.source{display:flex;gap:14px;border-bottom:1px solid #e3ebe8;padding:12px 0}.source input{width:20px;min-width:20px}small,.muted{color:#566e66}textarea{width:95%;min-height:55px}#message{color:#9a3824}nav{position:sticky;top:0;background:#f5f8f7;padding:10px 0;z-index:1}a{color:#246956}</style>
+<h1>학습 데이터 검토</h1>
+<p>KLUE-MRC 공개 원문과 기존 질문을 변환한 <strong>미검수 후보</strong>입니다. 의료 자료가 아닙니다. 원문만으로 답할 수 있는지 판단하고, 답이 있다면 필요한 근거 문장을 선택하세요. 원본 답은 참고용이며 자동 변환 결과를 보장하지 않습니다.</p>
+<p><a href="https://huggingface.co/datasets/klue/klue">출처: KLUE authors (2021)</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a> · 변경: 사례 선별, 문장 분할, 근거 ID 및 문서별 분할. 질문과 원문은 유지했습니다.</p>
+<p class="muted">학습·검증·테스트 문서는 분리되어 있습니다. 어려운 사례만 골라 제외하면 평가가 쉬워지는 편향이 생깁니다. 모호하거나 라벨이 잘못된 경우에만 이유를 기록해 보류/제외하세요. 전체 검토 전 결과로 성능을 주장하지 마세요.</p>
+<nav><select id="filter" aria-label="자료 분할"><option value="all">전체</option><option>train</option><option>validation</option><option>test</option></select>
+<button id="prev">이전</button><button id="next">다음</button><span id="counter"></span><br>
+<button id="export">승인한 자료 내려받기</button><button id="backup">검토 진행 백업</button><label>백업 복원 <input id="restore" type="file" accept=".json" style="max-width:220px"></label><div id="status"></div><div id="message" role="status"></div></nav>
+<main id="content"></main>
+<script>
+const rows=__DATA__;
+const key='klue-gate-review-v1-'+rows.map(r=>r.id).join('|');
+let state={},index=0;
+try{state=JSON.parse(localStorage.getItem(key)||'{}')}catch(e){document.getElementById('message').textContent='브라우저 저장을 사용할 수 없습니다. 진행 백업을 내려받으세요.'}
+const $=id=>document.getElementById(id),esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function visible(){return rows.filter(r=>$('filter').value==='all'||r.split===$('filter').value)}
+function save(){try{localStorage.setItem(key,JSON.stringify(state))}catch(e){$('message').textContent='자동 저장 실패. 검토 진행 백업을 내려받으세요.'}}
+function render(){let list=visible();index=Math.max(0,Math.min(index,list.length-1));let row=list[index],s=state[row.id],target=s?.target||row.target;
+$('counter').textContent=`${index+1} / ${list.length}`;
+$('status').textContent=`전체 ${rows.length}개 · 승인 ${Object.values(state).filter(s=>s.status==='approved').length} · 제외 ${Object.values(state).filter(s=>s.status==='rejected').length} · 그 외 미검수`;
+$('content').innerHTML=`<article><small>${esc(row.split)} · ${esc(row.id)} · ${esc(s?.status||'미검수')}</small><h2>${esc(row.question)}</h2><p>${esc(row.annotation.title)}</p>
+<label>판정 <select id="answerable"><option value="true">원문으로 답변 가능</option><option value="false">원문으로 답변 불가</option></select></label>
+<details><summary>원본 라벨·정답 참고</summary><p>원본 판정: ${row.target.answerable?'가능':'불가'} · ${esc(JSON.stringify(row.annotation.original_answers))}</p><p>불가 사례에서 답처럼 보이는 원본 값은 정답으로 취급하지 마세요. 정답 문자열이 포함된 문장만으로 충분하지 않으면 추가 근거도 선택하세요.</p></details>
+<h3>원문 전체 · 근거 선택</h3>${row.sources.map((s,i)=>`<label class="source"><input type="checkbox" value="s${i+1}" ${target.evidence_ids.includes('s'+(i+1))?'checked':''}><span><strong>s${i+1}</strong> ${esc(s.text)}</span></label>`).join('')}
+<label>검토 메모 / 제외 이유<textarea id="note">${esc(s?.note||'')}</textarea></label><br>
+<button class="primary" id="approve">검토 완료 · 승인</button><button id="reject">이유 기록 후 제외</button><button id="pending">미검수로 되돌리기</button></article>`;
+$('answerable').value=String(target.answerable);
+$('answerable').onchange=()=>{if($('answerable').value==='false')document.querySelectorAll('.source input').forEach(c=>c.checked=false)};
+function record(status){let answerable=$('answerable').value==='true',evidence_ids=[...document.querySelectorAll('.source input:checked')].map(c=>c.value),note=$('note').value.trim();
+if(status==='approved'&&answerable!==Boolean(evidence_ids.length)){$('message').textContent='답변 가능이면 근거를 선택하고, 불가능이면 근거 선택을 해제하세요.';return}
+if(status==='rejected'&&!note){$('message').textContent='제외 이유를 입력하세요.';return}
+if(status==='pending')delete state[row.id];else state[row.id]={status,target:{answerable,evidence_ids},note,at:new Date().toISOString()};save();$('message').textContent='저장했습니다. 다음 항목으로 이동해 주세요.';render()}
+$('approve').onclick=()=>record('approved');$('reject').onclick=()=>record('rejected');$('pending').onclick=()=>record('pending');}
+function download(name,text){let url=URL.createObjectURL(new Blob([text],{type:'application/json;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+$('prev').onclick=()=>{index--;render()};$('next').onclick=()=>{index++;render()};$('filter').onchange=()=>{index=0;render()};
+$('backup').onclick=()=>download('gate-review-progress.json',JSON.stringify({ids:rows.map(r=>r.id),state},null,2));
+$('restore').onchange=async e=>{try{let payload=JSON.parse(await e.target.files[0].text());if(JSON.stringify(payload.ids)!==JSON.stringify(rows.map(r=>r.id)))throw Error('다른 후보 묶음입니다.');for(let [id,s]of Object.entries(payload.state)){let row=rows.find(r=>r.id===id);if(!row||!['approved','rejected'].includes(s.status)||typeof s.target?.answerable!=='boolean'||!Array.isArray(s.target.evidence_ids)||s.target.evidence_ids.some(x=>!row.sources.some((_,i)=>x==='s'+(i+1))))throw Error('백업 형식 오류');}state=payload.state;save();render()}catch(e){$('message').textContent='복원 실패: '+e.message}};
+$('export').onclick=()=>{let approved=rows.filter(r=>state[r.id]?.status==='approved').map(r=>({...r,target:state[r.id].target,reviewed:true,review:{note:state[r.id].note,at:state[r.id].at,method:'manual review UI'}}));if(!approved.length){$('message').textContent='승인된 자료가 없습니다.';return}download('gate-reviewed.jsonl',approved.map(r=>JSON.stringify(r)).join('\n')+'\n');$('message').textContent='승인된 '+approved.length+'개만 내보냈습니다. 학습 전 gate_data.py로 검증하세요.'};render();
+</script></html>

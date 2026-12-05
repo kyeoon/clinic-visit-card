@@ -16,13 +16,14 @@ def run():
     args = parser.parse_args()
     examples = [r for r in read_examples(args.dataset) if r["split"] == "test"]
     if not examples:
-        raise ValueError("검수 완료된 test 자료가 필요합니다.")
+        raise ValueError("검증된 test 자료가 필요합니다.")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     rows = []
     with args.output.open("x", encoding="utf-8") as output:
         for case in examples:
             start = time.perf_counter()
             row = {"id": case["id"], "target": case["target"], "adapter": args.adapter,
+                   "annotation_method": "human_reviewed" if case.get("reviewed") is True else "public_label_automatic_v1",
                    "base": os.getenv("GATE_BASE_MODEL", "Qwen/Qwen3-4B"),
                    "revision": os.getenv("GATE_REVISION", "main"), "correct": False, "evidence_exact": False}
             try:

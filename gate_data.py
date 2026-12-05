@@ -1,4 +1,4 @@
-"""Validate human-reviewed gate annotations before training or evaluation."""
+"""Validate manual annotations or automatically checked public-label annotations."""
 import json
 import hashlib
 from pathlib import Path
@@ -13,8 +13,15 @@ def read_examples(path):
         if row["id"] in seen_ids:
             raise ValueError("중복 사례 ID: " + row["id"])
         seen_ids.add(row["id"])
-        if row["split"] not in {"train", "validation", "test"} or row.get("reviewed") is not True:
-            raise ValueError("split과 reviewed=true인 검수 완료 자료가 필요합니다: " + row["id"])
+        if row["split"] not in {"train", "validation", "test"}:
+            raise ValueError("잘못된 split: " + row["id"])
+        if row.get("reviewed") is not True:
+            metadata = row.get("validation", {})
+            if (metadata.get("method") != "public_label_automatic_v1" or metadata.get("status") != "passed"
+                    or metadata.get("human_reviewed") is not False or row.get("reviewed") is not False):
+                raise ValueError("사람 검수 또는 공개 정답 기반 자동 검증 자료가 필요합니다: " + row["id"])
+            from build_public_gate_data import validate_automatic
+            validate_automatic(row)
         if not row.get("scenario_id") or not row.get("document_id") or not row.get("provenance"):
             raise ValueError("시나리오/문서 ID와 출처·사용 조건(provenance)이 필요합니다.")
         if not row.get("question", "").strip() or not row.get("sources"):

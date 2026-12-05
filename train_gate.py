@@ -33,7 +33,7 @@ def run():
     splits = {split: [r for r in rows if r["split"] == split] for split in ("train", "validation")}
     for split, examples in splits.items():
         if {r["target"]["answerable"] for r in examples} != {True, False}:
-            raise ValueError(split + "에는 검수된 답변 가능/불가능 사례가 모두 필요합니다.")
+            raise ValueError(split + "에는 검증된 답변 가능/불가능 사례가 모두 필요합니다.")
     if args.output.exists():
         raise ValueError("새 출력 경로를 지정하세요. 기존 학습 결과를 덮어쓰지 않습니다.")
     import torch
@@ -77,7 +77,9 @@ def run():
     metadata = {"base": args.base, "revision": args.revision, "resolved_revision": resolved_revision,
         "dataset_sha256": hashlib.sha256(args.dataset.read_bytes()).hexdigest(),
         "counts": {s: len(v) for s, v in splits.items()}, "settings": settings.to_dict(),
-        "test_used_for_training": False}
+        "test_used_for_training": False,
+        "data_validation_counts": {s: {"human_reviewed": sum(r.get("reviewed") is True for r in v),
+            "public_label_automatic": sum(r.get("reviewed") is False for r in v)} for s, v in splits.items()}}
     (args.output / "training_metadata.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
