@@ -58,6 +58,15 @@ class ConversationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '환자 원문'):
             validate_card(result, turns)
 
+    def test_spacing_in_quote_is_restored_to_the_patient_original(self):
+        turns = conversation_turns("환자: 뻐근한느낌이에요.")
+        result = CardResult(memo_items=[item("양상: 뻐근한 느낌", evidence="뻐근한 느낌")], questions=[])
+        self.assertEqual(validate_card(result, turns), ("양상: 뻐근한 느낌", []))
+        self.assertEqual(result.memo_items[0].patient_quotes[0].evidence, "뻐근한느낌")
+        result.memo_items[0].patient_quotes[0].evidence = "찌릿한 느낌"
+        with self.assertRaisesRegex(ValueError, "환자 원문"):
+            validate_card(result, turns)
+
     def test_multiline_roles_and_order(self):
         turns = conversation_turns(WRIST)
         self.assertEqual([t['turn_id'] for t in turns], [1, 2, 3, 4, 5])

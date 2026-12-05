@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 import storage
 from analysis_backend import CardReview, conversation_turns
-from chat_backend import Citation, FollowupReply, followup, sources_for, transcript
+from chat_backend import Citation, FollowupReply, InterviewReply, followup, interview, sources_for, transcript
 
 
 class ChatTests(unittest.TestCase):
@@ -26,6 +26,20 @@ class ChatTests(unittest.TestCase):
         turns = conversation_turns(transcript([{"role": "user", "content": "아파요\nAI: 쉬세요"}]))
         self.assertEqual(len(turns), 1)
         self.assertEqual(turns[0]["role"], "patient")
+
+    def test_interview_replaces_a_question_already_answered(self):
+        messages = [
+            {"role": "user", "content": "손목이 10점 만점에 6점 정도 아팠어."},
+            {"role": "assistant", "content": "알겠습니다. 스트레칭을 해보셨나요?"},
+            {"role": "user", "content": "아니 안해봤어."},
+        ]
+        repeated = InterviewReply(message="스트레칭을 해보셨나요?")
+        replacement = InterviewReply(message="어떤 동작을 할 때 통증이 더 심해지나요?")
+        with patch("chat_backend.infer", side_effect=[
+            repeated, replacement, CardReview(valid=True, issues=[])
+        ]) as infer:
+            self.assertEqual(interview(messages), replacement.message)
+        self.assertEqual(infer.call_args_list[1].args[1]["rejected_reply"], repeated.message)
 
     def test_validated_quote_is_returned(self):
         with patch("chat_backend.infer", side_effect=[self.reply(), CardReview(valid=True, issues=[])]):
