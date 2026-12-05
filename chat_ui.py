@@ -1,0 +1,89 @@
+"""Streamlit chat flows, kept separate from the existing card editor."""
+from uuid import uuid4
+import streamlit as st
+from analysis_backend import analyze_conversation
+from chat_backend import interview, followup, transcript
+from storage import save_card
+
+
+def render_interview(title, persist):
+    messages = st.session_state.setdefault("interview_messages", [])
+    st.caption("진료 때 전달할 증상과 궁금한 점을 정리하는 상담입니다. 진단이나 처방을 제공하지 않습니다.")
+    if not messages:
+        st.info("어떤 불편함 때문에 진료를 준비하고 계신가요? 언제부터 어디가 불편한지 편하게 말씀해 주세요.")
+    for message in messages:
+        with st.chat_message(message["role"]):
+            st.write(message["content"])
+    if error := st.session_state.pop("chat_error", None):
+        st.error(error)
+    pending = bool(messages and messages[-1]["role"] == "user")
+    with st.form("interview_input", clear_on_submit=True):
+        text = st.text_area("증상이나 궁금한 점", max_chars=2000, height=100)
+        send = st.form_submit_button("상담 보내기", disabled=pending)
+    retry = st.button("상담 답변 다시 받기") if pending else False
+    if send and text.strip():
+        messages.append({"role": "user", "content": text.strip()})
+    if (send and text.strip()) or retry:
+        try:
+            with st.spinner("다음으로 확인할 내용을 정리합니다"):
+                answer = interview(messages)
+        except Exception:
+            st.session_state.chat_error = "상담 답변을 받지 못했습니다. 입력은 유지됩니다. 모델 연결이나 대화 길이를 확인하고 다시 시도해 주세요."
+            st.rerun()
+        else:
+            messages.append({"role": "assistant", "content": answer})
+            st.rerun()
+    if messages and st.button("이 상담으로 진료 카드 만들기", type="primary"):
+        conversation = transcript(messages)
+        try:
+            with st.spinner("환자 발화를 검증하고 카드를 만듭니다"):
+                memo, questions = analyze_conversation(conversation, live=True)
+        except Exception as error:
+            st.error(str(error))
+        else:
+            persist({"id": str(uuid4()), "title": title.strip() or "진료 준비 상담", "conversation": conversation,
+                     "memo": memo, "document": None, "interview_messages": list(messages),
+                     "questions": [{"id": str(uuid4()), "text": q, "evidence": None, "confirmed": False} for q in questions]})
+    st.caption("작성 중인 상담은 현재 브라우저 세션에만 유지됩니다. 카드로 만들면 보관함에 저장됩니다.")
+
+
+def render_followup(card, persist):
+    st.subheader("기록을 바탕으로 질문하기")
+    st.caption("이 카드의 환자 발화, 저장 문서, 직접 작성한 진료 답변 메모를 참고합니다. AI 답변은 의료진 확인 완료로 처리되지 않습니다.")
+    if not card.get("document"):
+        st.info("진료 후 문서를 저장하면 문서 내용도 함께 참고할 수 있습니다.")
+    messages = card.setdefault("followup_messages", [])
+    for index, message in enumerate(messages):
+        with st.chat_message(message["role"]):
+            st.write(message["content"])
+            for citation in message.get("citations", []):
+                with st.expander(citation["kind"] + " · 근거 원문"):
+                    st.text(citation["evidence"])
+            if message["role"] == "assistant":
+                st.caption("답변 당시 저장 자료 기준입니다. 문서가 바뀌면 다시 질문해 주세요.")
+        if message["role"] == "user":
+            added = any(q["text"] == message["content"] for q in card["questions"])
+            if st.button("질문에 추가됨" if added else "의료진에게 물어볼 질문에 추가", key=f"chat_add_{card['id']}_{index}", disabled=added):
+                card["questions"].append({"id": str(uuid4()), "text": message["content"], "evidence": None, "confirmed": False})
+                persist(card)
+    if error := st.session_state.pop("chat_error", None):
+        st.error(error)
+    pending = bool(messages and messages[-1]["role"] == "user")
+    with st.form("followup_" + card["id"], clear_on_submit=True):
+        text = st.text_area("기록에 대해 궁금한 점", max_chars=2000, height=100)
+        send = st.form_submit_button("질문 보내기", disabled=pending)
+    retry = st.button("후속 답변 다시 받기", key="retry_" + card["id"]) if pending else False
+    if send and text.strip():
+        messages.append({"role": "user", "content": text.strip()})
+    if (send and text.strip()) or retry:
+        save_card(card)
+        st.session_state.card = card
+        try:
+            with st.spinner("저장 자료와 답변 근거를 확인합니다"):
+                result = followup(card, [{"role": m["role"], "content": m["content"]} for m in messages])
+        except Exception:
+            st.session_state.chat_error = "답변을 생성하지 못했습니다. 질문은 저장되었습니다. 모델 연결이나 입력 길이를 확인하고 다시 시도해 주세요."
+            st.rerun()
+        else:
+            messages.append({"role": "assistant", "content": result["answer"], "citations": result["citations"], "supported": result["supported"]})
+            persist(card)

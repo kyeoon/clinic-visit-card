@@ -10,6 +10,7 @@ from ocr_backend import read_image
 from shared_chat import read_shared_chat
 from storage import load_card, save_card, list_cards
 from card_export import export_html
+from chat_ui import render_interview, render_followup
 from analysis_backend import suggest_document_questions
 
 
@@ -180,6 +181,8 @@ def start_card(conversation=""):
     st.session_state.card_picker = None
     st.session_state.new_card = True
     st.session_state.conversation = conversation
+    st.session_state.interview_messages = []
+    st.session_state.active_editor = None
 
 
 def open_saved_conversation(card):
@@ -270,40 +273,46 @@ card = None if st.session_state.get("new_card") else deepcopy(st.session_state.c
 if card is None:
     st.caption("새 카드는 별도로 보관됩니다. 기존 카드와 문서는 유지됩니다.")
     title = st.text_input("카드 이름", placeholder="예: 오른쪽 손목 진료", key="new_card_title")
-    with st.expander("ChatGPT 공유 링크로 상담 가져오기"):
-        share_url = st.text_input("공유 링크", placeholder="https://chatgpt.com/share/…")
-        if st.button("대화 가져오기"):
+    chat_tab, import_tab = st.tabs(["직접 상담하기", "기존 상담 가져오기"])
+    with chat_tab:
+        render_interview(title, persist)
+    with import_tab:
+        with st.expander("ChatGPT 공유 링크로 상담 가져오기"):
+            share_url = st.text_input("공유 링크", placeholder="https://chatgpt.com/share/…")
+            if st.button("대화 가져오기"):
+                try:
+                    with st.spinner("공유 대화를 읽고 있습니다"):
+                        conversation = read_shared_chat(share_url)
+                except ValueError as error:
+                    st.error(str(error))
+                else:
+                    st.session_state.conversation = conversation
+                    st.success("가져온 대화의 화자와 순서를 확인한 뒤 카드를 만들어 주세요.")
+        conversation = st.text_area(
+            "상담 기록", key="conversation", height=230,
+            placeholder="환자: 지난주부터 오른쪽 손목이 아파요.\nAI: 어떤 동작에서 더 아픈가요?\n환자: 손목을 돌릴 때 아파요.",
+            help="직접 붙여넣을 때는 발화가 바뀔 때마다 새 줄에서 환자: 또는 AI:로 시작해 주세요.",
+        )
+        if st.button("진료 준비 카드 만들기", type="primary"):
             try:
-                with st.spinner("공유 대화를 읽고 있습니다"):
-                    conversation = read_shared_chat(share_url)
-            except ValueError as error:
+                with st.spinner("상담을 정리하고 있습니다"):
+                    memo, questions = analyze_conversation(conversation, live=True)
+            except Exception as error:
                 st.error(str(error))
             else:
-                st.session_state.conversation = conversation
-                st.success("가져온 대화의 화자와 순서를 확인한 뒤 카드를 만들어 주세요.")
-    conversation = st.text_area(
-        "상담 기록", key="conversation", height=230,
-        placeholder="환자: 지난주부터 오른쪽 손목이 아파요.\nAI: 어떤 동작에서 더 아픈가요?\n환자: 손목을 돌릴 때 아파요.",
-        help="직접 붙여넣을 때는 발화가 바뀔 때마다 새 줄에서 환자: 또는 AI:로 시작해 주세요.",
-    )
-    if st.button("진료 준비 카드 만들기", type="primary"):
-        try:
-            with st.spinner("상담을 정리하고 있습니다"):
-                memo, questions = analyze_conversation(conversation, live=True)
-        except Exception as error:
-            st.error(str(error))
-        else:
-            persist({
-                "id": str(uuid4()), "title": title.strip() or "진료 카드 " + str(uuid4())[:8], "conversation": conversation,
-                "memo": memo, "document": None,
-                "questions": [
-                    {"id": str(uuid4()), "text": question, "evidence": None, "confirmed": False}
-                    for question in questions
-                ],
-            })
+                persist({
+                    "id": str(uuid4()), "title": title.strip() or "진료 카드 " + str(uuid4())[:8], "conversation": conversation,
+                    "memo": memo, "document": None,
+                    "questions": [
+                        {"id": str(uuid4()), "text": question, "evidence": None, "confirmed": False}
+                        for question in questions
+                    ],
+                })
 else:
     st.subheader(card.get("title", "저장된 진료 카드"))
-    visit_tab, document_tab = st.tabs(["진료 카드", "진료 후 문서"])
+    visit_tab, document_tab, followup_tab = st.tabs(["진료 카드", "진료 후 문서", "후속 대화"])
+    with followup_tab:
+        render_followup(card, persist)
     with visit_tab:
         st.markdown('<span class="title-edit-marker"></span>', unsafe_allow_html=True)
         if editor_button("카드 이름 수정", "title_" + card["id"]):
