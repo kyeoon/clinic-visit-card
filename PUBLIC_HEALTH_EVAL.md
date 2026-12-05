@@ -27,3 +27,14 @@ python evaluate_followup.py \
 비교할 때 근거가 부족한 8문항 중 답변한 수와, 답할 수 있는 8문항 중 답변을 보류한 수를 각각 보고한다. 실행 오류가 난 문항도 별도로 센다. 스크립트의 `unsupported_answer` 평균은 정상 처리된 전체 문항이 분모이므로, 근거 부족 문항에 대한 오탐률을 구할 때는 `expected_answerable=false`인 행만 따로 집계한다. 답변 가능 판정이 맞더라도 답변 내용과 실제 인용은 `reference_answer`, `gold_evidence`와 대조한다. `evidence_recall`은 검색된 문서 기준이다.
 
 이 자료는 작은 공개 문서 평가셋이다. 진료 기록의 OCR 오류나 여러 문서 간 상충을 평가하려면 기존 진료 카드 평가셋을 별도로 실행한다. 같은 문항으로 반복해서 프롬프트를 조정하면 이후 결과는 개발 검증으로 표기한다.
+
+## 환자 개인의 소견과 일반 설명 구분
+
+첫 실행에서 C는 16개 중 15개의 답변 가능 여부를 맞혔다. 틀린 `public_knee_injury`는 무릎 구조에 대한 설명을 환자 개인의 실제 손상 부위를 뒷받침하는 근거로 사용한 사례다. 이 문항을 보고 프롬프트를 수정했으므로 기존 16개는 수정 후 개발 검증으로 사용한다. `public_knee_front_bone`처럼 같은 문서에 답이 명시된 문항도 함께 확인한다.
+
+`samples/public_health_holdout.jsonl`에는 프롬프트에 예시로 넣지 않은 다른 원문 2개의 문항 8개(답변 가능 4개, 근거 부족 4개)가 있다. 아래 두 글의 발췌문도 같은 공공누리 제4유형 조건을 따른다.
+
+- [추간판탈출증(디스크)](https://health.kdca.go.kr/healthinfo/biz/health/gnrlzHealthInfo/gnrlzHealthInfo/gnrlzHealthInfoView.do?cntnts_sn=3348), 요약문의 발생 부위와 증상.
+- [무릎 연골 손상](https://health.kdca.go.kr/healthinfo/biz/health/gnrlzHealthInfo/gnrlzHealthInfo/gnrlzHealthInfoView.do?cntnts_sn=6746), 진단 및 검사 항목의 증상 설명.
+
+위 실행 명령의 `--dataset`을 이 파일로, `--output`을 `"data/public-health-holdout-$(date +%Y%m%d-%H%M%S).jsonl"`로 바꿔 평가한다. 수정 전후의 차이를 확인하려면 동일 파일을 수정 전 커밋 `e9a1bac`에서도 같은 모델과 옵션으로 평가한다. 문항 수가 적으므로 결과는 이 자료에서 관찰한 값으로 보고한다.
