@@ -13,6 +13,9 @@ def run():
     parser.add_argument("--dataset", type=Path, default=Path(__file__).parent / "samples/followup_eval.jsonl")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--retrieval-only", action="store_true")
+    parser.add_argument("--retrieval", choices=["bm25", "dense", "hybrid"], default=os.getenv("RETRIEVAL_METHOD", "bm25"))
+    parser.add_argument("--gate", choices=["ollama", "hf", "adapter"], default=os.getenv("GATE_BACKEND", "ollama"))
+    parser.add_argument("--modes", nargs="+", choices=["A", "B", "C"], default=["A", "B", "C"])
     args = parser.parse_args()
     cases = [json.loads(line) for line in args.dataset.read_text(encoding="utf-8").splitlines() if line.strip()]
     groups = {}
@@ -29,17 +32,22 @@ def run():
         for case in cases:
             if case["split"] != "test":
                 continue
-            for mode in ("B",) if args.retrieval_only else ("A", "B", "C"):
+            for mode in ("B",) if args.retrieval_only else args.modes:
                 trace = {}
                 row = {"id": case["id"], "mode": mode, "model": os.getenv("OLLAMA_MODEL", "qwen3:8b"),
-                       "expected_answerable": case["answerable"], "reference_answer": case["reference_answer"]}
+                       "expected_answerable": case["answerable"], "reference_answer": case["reference_answer"],
+                       "retrieval": args.retrieval, "gate": args.gate,
+                       "embedding_model": os.getenv("EMBEDDING_MODEL", "BAAI/bge-m3"),
+                       "gate_base": os.getenv("GATE_BASE_MODEL", "Qwen/Qwen3-4B"),
+                       "adapter": os.getenv("GATE_ADAPTER") if args.gate == "adapter" else None}
                 start = time.perf_counter()
                 try:
                     if args.retrieval_only:
-                        sources = retrieve(sources_for(case["card"]), case["question"])
+                        sources = retrieve(sources_for(case["card"]), case["question"], method=args.retrieval)
                         trace.update(sources=sources, source_chars=sum(len(s["text"]) for s in sources))
                     else:
-                        result = followup(case["card"], [{"role": "user", "content": case["question"]}], mode, trace)
+                        result = followup(case["card"], [{"role": "user", "content": case["question"]}], mode, trace,
+                                          retrieval_method=args.retrieval, gate_backend=args.gate)
                         row.update(result=result, answerability_correct=result["supported"] == case["answerable"],
                                    unsupported_answer=bool(result["supported"] and not case["answerable"]))
                     text = "\n".join(s["text"] for s in trace["sources"])

@@ -27,6 +27,8 @@
 
 실제 LLM·OCR 설치는 [SERVER_TEST.md](SERVER_TEST.md)를 참고하세요.
 
+임베딩 검색(BM25/dense/hybrid) 비교와 QLoRA 답변 가능 판정 모델의 데이터 준비·학습·평가·적용은 [MODEL_IMPROVEMENT.md](MODEL_IMPROVEMENT.md)를 참고하세요. 학습 완료 가중치는 포함하지 않으며 기본 실행 방식은 유지됩니다.
+
 ## Linux 서버 실행
 
 폴더 전체를 서버로 복사하고 해당 폴더에서 실행합니다.
