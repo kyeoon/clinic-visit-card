@@ -60,12 +60,39 @@ def interview_state(messages):
         InterviewState, max_input_chars=22000,
     )
     patient_texts = [m["content"] for m in messages if m["role"] == "user"]
-    for item in state.items:
-        if item.status != "미확인" and (not item.patient_quote or not any(
-            resolve_ocr_quote(text, item.patient_quote) is not None for text in patient_texts
-        )):
-            raise ModelAnswerError("상담 상태의 환자 원문을 확인하지 못했습니다. 답변을 다시 받아 주세요.")
+    invalid = [name for name in InterviewState.model_fields
+               if not valid_interview_quote(getattr(state, name), patient_texts)]
+    if invalid:
+        repaired = infer(
+            "상담 상태 중 invalid_topics의 인용만 재검토하세요. 요약하거나 존댓말로 바꾸지 말고 "
+            "환자 발화의 연속 부분을 그대로 복사하세요. 원문 근거가 없으면 미확인과 빈 문자열을 반환하세요. "
+            "나머지 항목은 그대로 유지하세요. AI 발화를 환자 근거로 사용하지 마세요.",
+            {"messages": clean_messages, "draft": state.model_dump(by_alias=True),
+             "invalid_topics": [InterviewState.model_fields[name].alias for name in invalid]},
+            InterviewState, max_input_chars=22000,
+        )
+        for name in invalid:
+            item = getattr(repaired, name)
+            count = getattr(state, name).asked_count
+            if valid_interview_quote(item, patient_texts):
+                setattr(state, name, item.model_copy(update={"asked_count": count}))
+            else:
+                setattr(state, name, InterviewSlot(status="미확인", patient_quote="", asked_count=count))
+    # Retain only validated original text; unknown slots carry no generated fact.
+    for name in InterviewState.model_fields:
+        item = getattr(state, name)
+        if item.status == "미확인":
+            item.patient_quote = ""
+        else:
+            item.patient_quote = next(resolve_ocr_quote(text, item.patient_quote)
+                for text in patient_texts if resolve_ocr_quote(text, item.patient_quote) is not None)
     return state
+
+
+def valid_interview_quote(item, patient_texts):
+    return item.status == "미확인" or bool(item.patient_quote and any(
+        resolve_ocr_quote(text, item.patient_quote) is not None for text in patient_texts
+    ))
 
 
 def remember_interview(state, messages):

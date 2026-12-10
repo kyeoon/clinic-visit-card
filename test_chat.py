@@ -117,8 +117,31 @@ class ChatTests(unittest.TestCase):
     def test_state_rejects_invented_patient_quote(self):
         state = self.state(**{"부위": {"status": "확인됨", "patient_quote": "오른쪽 손목"}})
         with patch("chat_backend.infer", return_value=state):
-            with self.assertRaisesRegex(ModelAnswerError, "환자 원문"):
-                interview_state([{"role": "user", "content": "배가 아파요"}])
+            result = interview_state([{"role": "user", "content": "배가 아파요"}])
+        self.assertEqual(result.location.status, "미확인")
+        self.assertEqual(result.location.patient_quote, "")
+
+    def test_quote_repair_preserves_valid_slots(self):
+        initial = self.state(**{
+            "시작 시점": {"status": "확인됨", "patient_quote": "어젯밤부터"},
+            "일상 영향": {"status": "확인됨", "patient_quote": "잠을 못 잔다고 하셨습니다"}})
+        repair = self.state(**{"일상 영향": {"status": "확인됨", "patient_quote": "잠을 못자"}})
+        with patch("chat_backend.infer", side_effect=[initial, repair]) as model:
+            result = interview_state([{"role": "user", "content": "어젯밤부터 배가 아파서 잠을 못자"}])
+        self.assertEqual(result.onset.patient_quote, "어젯밤부터")
+        self.assertEqual(result.impact.patient_quote, "잠을 못자")
+        self.assertEqual(model.call_args_list[1].args[1]["invalid_topics"], ["일상 영향"])
+
+    def test_invalid_quote_does_not_erase_previous_memory(self):
+        messages = [{"role": "user", "content": "어젯밤부터 아파"}]
+        save_interview_memory(self.state(**{"시작 시점": {
+            "status": "확인됨", "patient_quote": "어젯밤부터"}}), messages)
+        messages.extend([{"role": "assistant", "content": "어떤 느낌인가요?"},
+                         {"role": "user", "content": "찌르는 느낌"}])
+        invalid = self.state(**{"시작 시점": {"status": "확인됨", "patient_quote": "오늘부터"}})
+        with patch("chat_backend.infer", return_value=invalid):
+            result = remember_interview(interview_state(messages), messages)
+        self.assertEqual(result.onset.patient_quote, "어젯밤부터")
 
     def test_review_failure_continues_but_connection_failure_is_not_hidden(self):
         reply = InterviewReply(message="언제 시작했나요?", topic="시작 시점")
