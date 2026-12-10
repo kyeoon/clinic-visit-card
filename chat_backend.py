@@ -1,12 +1,59 @@
 """Interview and source-grounded follow-up; uses the existing Ollama adapter."""
 import re
+from typing import Literal
 
 from pydantic import BaseModel, Field
-from analysis_backend import infer, CardReview, conversation_turns, resolve_ocr_quote
+from analysis_backend import infer, CardReview, ModelAnswerError, conversation_turns, resolve_ocr_quote
 
 
 class InterviewReply(BaseModel):
     message: str = Field(min_length=1, max_length=1500)
+    topic: str = ""
+
+
+Topic = Literal["시작 시점", "부위", "양상", "강도", "악화·완화 요인", "동반 증상", "일상 영향"]
+
+
+class InterviewItem(BaseModel):
+    topic: Topic
+    status: Literal["확인됨", "모름", "불명확", "미확인"]
+    patient_quote: str
+    asked_count: int = Field(ge=0)
+
+
+class InterviewState(BaseModel):
+    items: list[InterviewItem]
+
+
+def interview_state(messages):
+    state = infer(
+        "상담 진행 상태를 추출하세요. 각 항목을 한 번씩 기록하세요. 환자의 직접 발화만 사실로 사용하고 "
+        "patient_quote에는 해당 환자 발화의 연속 원문을 복사하세요. 미확인은 빈 문자열입니다. "
+        "부정도 확인된 답이고, 모르겠다거나 답변을 원하지 않으면 모름입니다. 정정은 최신 발화를 따르세요. "
+        "찌르는 느낌은 양상이며 정확한 위치가 아닙니다. 배만 언급했다면 부위는 불명확입니다. "
+        "asked_count는 AI가 해당 항목을 질문한 횟수이며, 표현이 달라도 합산하세요. "
+        "사용자 답변이 질문과 다른 항목이라면 실제 답한 항목에 기록하세요.",
+        {"messages": messages}, InterviewState, max_input_chars=16000,
+    )
+    patient_texts = [m["content"] for m in messages if m["role"] == "user"]
+    seen = set()
+    for item in state.items:
+        if item.topic in seen:
+            raise ModelAnswerError("상담 진행 상태를 검증하지 못했습니다. 답변을 다시 받아 주세요.")
+        seen.add(item.topic)
+        if item.status != "미확인" and (not item.patient_quote or not any(
+            resolve_ocr_quote(text, item.patient_quote) is not None for text in patient_texts
+        )):
+            raise ModelAnswerError("상담 상태의 환자 원문을 확인하지 못했습니다. 답변을 다시 받아 주세요.")
+    if len(seen) != 7:
+        raise ModelAnswerError("상담 진행 상태가 누락되었습니다. 답변을 다시 받아 주세요.")
+    return state
+
+
+def interview_handoff():
+    return ("같은 내용을 계속 여쭙지 않고 여기까지 말씀하신 내용으로 정리하겠습니다. "
+            "아래 ‘이 상담으로 진료 카드 만들기’를 눌러 내용을 확인하거나, 더 전할 내용을 입력해 주세요. "
+            "이 안내는 증상이 안전하다는 판단이 아닙니다. 급박한 증상은 상담을 기다리지 말고 의료진의 도움을 받아 주세요.")
 
 
 class Citation(BaseModel):
@@ -33,11 +80,18 @@ def interview_questions(text):
 
 
 def interview(messages):
+    state = interview_state(messages)
+    allowed = [item.topic for item in state.items
+               if item.status in ("불명확", "미확인") and item.asked_count < 2]
     prompt = (
         "진료 때 전달할 정보를 정리하는 면담자입니다. 진단 추측, 치료 제안, 예상 회복 기간은 제시하지 마세요. "
         "시작 시점, 정확한 부위, 양상, 강도, 악화·완화 요인, 동반 증상, 일상에 주는 영향 중 "
         "환자가 아직 말하지 않은 중요한 정보 한 가지만 짧게 물으세요. "
         "환자의 '아니요', '안 해봤어요', '모르겠어요'도 답입니다. 같은 내용을 다른 말로 반복하지 마세요. "
+        "state에 확인됨 또는 모름인 항목은 다시 묻지 마세요. allowed_topics 중 한 항목을 골라 topic에 쓰세요. "
+        "이미 한 번 물었으나 불명확하면 이해하기 쉬운 선택지를 제시해 한 번만 확인하세요. "
+        "예: 배 전체인지 오른쪽·왼쪽·명치·아랫배인지, 구분하기 어려운지도 답할 수 있게 하세요. "
+        "물어볼 항목이 없으면 질문 없이 카드 만들기를 안내하고 topic은 빈 문자열로 반환하세요. "
         "환자가 특정 자가처치를 먼저 언급하면 그 뒤 증상이 달라졌는지만 필요할 때 확인하세요. "
         "환자가 언급하지 않은 온찜질이나 스트레칭 같은 방법부터 묻지 마세요. "
         "정정은 최신 발화를 따르고, 카드에 필요한 정보가 충분하면 카드 만들기를 안내하세요. "
@@ -49,25 +103,31 @@ def interview(messages):
         for message in messages if message["role"] == "assistant"
         for question in interview_questions(message["content"])
     }
-    data = {"messages": messages}
+    data = {"messages": messages, "state": state.model_dump(), "allowed_topics": allowed}
     for attempt in range(2):
         result = infer(prompt, data, InterviewReply, max_input_chars=16000)
-        if interview_questions(result.message) & previous_questions:
+        if result.topic and result.topic not in allowed:
+            issues = ["이미 확인했거나 모른다고 답했거나 두 번 질문한 항목입니다. 다른 항목을 선택하세요."]
+        elif interview_questions(result.message) and not result.topic:
+            issues = ["질문에 해당하는 allowed_topics 항목을 지정하세요."]
+        elif interview_questions(result.message) & previous_questions:
             issues = ["이미 한 질문을 반복했습니다. 아직 비어 있는 항목을 묻거나 카드 만들기를 안내하세요."]
         else:
             review = infer(
                 "진료 준비 면담 초안을 전체 대화와 대조하세요. 동일 의미의 질문 반복(부정이나 모름도 답변), "
                 "환자가 언급하지 않은 특정 자가처치 질문, 진단 추측, 치료 제안, 근거 없는 회복 기간, "
                 "환자 경험의 단정, 위험 호소 무시는 valid=false와 issues로 반환하세요. "
+                "다만 미확인·불명확 항목을 처음 질문한 뒤 쉬운 선택지로 한 번 구체화하는 것은 허용합니다. "
+                "초안의 topic과 실제 질문이 다르거나 state에서 확인됨·모름인 항목을 묻는 것도 거절하세요. "
                 "필요한 증상을 묻거나 카드 만들기 및 진료 도움을 안내하면 valid=true, issues=[]입니다.",
-                {"messages": messages, "reply": result.message}, CardReview, max_input_chars=16000,
+                {**data, "reply": result.model_dump()}, CardReview, max_input_chars=22000,
             )
             if review.valid and not review.issues:
                 return result.message
             issues = review.issues or ["초안이 면담 검토를 통과하지 못했습니다."]
         if attempt == 0:
-            data = {"messages": messages, "rejected_reply": result.message, "issues": issues}
-    raise ValueError("상담 답변을 검토하지 못했습니다. 다시 시도하거나 현재 대화로 카드를 만들어 주세요.")
+            data = {**data, "rejected_reply": result.message, "issues": issues}
+    return interview_handoff()
 
 
 def sources_for(card):

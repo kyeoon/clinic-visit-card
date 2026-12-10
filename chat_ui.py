@@ -1,7 +1,8 @@
 """Streamlit chat flows, kept separate from the existing card editor."""
 from uuid import uuid4
+import logging
 import streamlit as st
-from analysis_backend import analyze_conversation
+from analysis_backend import analyze_conversation, ModelAnswerError
 from chat_backend import interview, followup, transcript
 from shared_chat import read_shared_chat
 from storage import save_card
@@ -40,8 +41,10 @@ def render_interview(title, persist):
         try:
             with st.spinner("다음으로 확인할 내용을 정리합니다"):
                 answer = interview(messages)
-        except Exception:
-            st.session_state.chat_error = "상담 답변을 받지 못했습니다. 입력은 유지됩니다. 모델 연결이나 대화 길이를 확인하고 다시 시도해 주세요."
+        except Exception as error:
+            logging.getLogger(__name__).exception("Interview response failed")
+            detail = str(error) if isinstance(error, ModelAnswerError) else "상담 답변을 가져오지 못했습니다. 다시 시도해 주세요."
+            st.session_state.chat_error = f"{detail} 입력한 상담 내용은 유지됩니다."
             st.rerun()
         else:
             messages.append({"role": "assistant", "content": answer})
@@ -112,8 +115,10 @@ def render_followup(card, persist):
         try:
             with st.spinner("저장 자료와 답변 근거를 확인합니다"):
                 result = followup(card, [{"role": m["role"], "content": m["content"]} for m in messages])
-        except Exception:
-            st.session_state.chat_error = "답변을 생성하지 못했습니다. 질문은 저장되었습니다. 모델 연결이나 입력 길이를 확인하고 다시 시도해 주세요."
+        except Exception as error:
+            logging.getLogger(__name__).exception("Follow-up response failed")
+            detail = str(error) if isinstance(error, ModelAnswerError) else "후속 답변을 가져오지 못했습니다. 다시 시도해 주세요."
+            st.session_state.chat_error = f"{detail} 입력한 질문은 저장되었습니다."
             st.rerun()
         else:
             messages.append({"role": "assistant", "content": result["answer"], "citations": result["citations"], "supported": result["supported"]})

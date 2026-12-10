@@ -3,11 +3,16 @@
 import json
 import os
 import re
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from pydantic import BaseModel, Field
 from pathlib import Path
 
 from shared_chat import has_failed_response
+
+
+class ModelAnswerError(ValueError):
+    """A model failure with a message safe to show in the app."""
 
 
 def memo_lines(memo):
@@ -248,7 +253,7 @@ def suggest_document_questions(document, questions):
 def infer(instruction, data, result_type, max_input_chars=6000):
     serialized = json.dumps(data, ensure_ascii=False)
     if len(serialized) > max_input_chars:
-        raise ValueError(f"구조화된 입력이 {max_input_chars:,}자를 초과했습니다. 상담이나 문서를 줄여 주세요.")
+        raise ModelAnswerError(f"입력이 {max_input_chars:,}자를 초과했습니다. 현재 내용으로 카드를 만들거나 문서를 줄여 주세요.")
     payload = {
         "model": os.getenv("OLLAMA_MODEL", "qwen3:8b"),
         "stream": False, "think": False,
@@ -261,11 +266,26 @@ def infer(instruction, data, result_type, max_input_chars=6000):
     }
     url = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/") + "/api/chat"
     request = Request(url, data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
-    with urlopen(request, timeout=180) as response:
-        result = json.load(response)
-    if result.get("done_reason") == "length":
-        raise ValueError("모델 응답이 길이 제한으로 중단되었습니다.")
-    return result_type.model_validate_json(result["message"]["content"])
+    try:
+        with urlopen(request, timeout=180) as response:
+            result = json.load(response)
+        if not isinstance(result, dict):
+            raise TypeError("expected Ollama response object")
+        if result.get("done_reason") == "length":
+            raise ModelAnswerError("모델 응답이 길이 제한으로 중단되었습니다.")
+        return result_type.model_validate_json(result["message"]["content"])
+    except HTTPError as error:
+        if error.code == 404:
+            raise ModelAnswerError("Ollama가 모델 또는 API 경로를 찾지 못했습니다. 모델 목록과 서버 주소를 확인해 주세요.") from error
+        raise ModelAnswerError(f"Ollama가 요청을 처리하지 못했습니다 (HTTP {error.code}). 서버 로그를 확인해 주세요.") from error
+    except (URLError, TimeoutError) as error:
+        if isinstance(error, TimeoutError) or isinstance(getattr(error, "reason", None), TimeoutError):
+            raise ModelAnswerError("Ollama 응답 시간이 초과되었습니다. 잠시 후 답변을 다시 받아 주세요.") from error
+        raise ModelAnswerError("Ollama 서버에 연결할 수 없습니다. 서버에서 Ollama가 실행 중인지 확인해 주세요.") from error
+    except ModelAnswerError:
+        raise
+    except (ValueError, KeyError, TypeError) as error:
+        raise ModelAnswerError("모델 응답의 형식을 검증하지 못했습니다. 답변을 다시 받아 주세요.") from error
 
 
 def analyze_conversation(conversation, live=False):

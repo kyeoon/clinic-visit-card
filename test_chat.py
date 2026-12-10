@@ -1,13 +1,21 @@
 import tempfile
 import unittest
+from io import BytesIO
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from unittest.mock import patch
 import storage
-from analysis_backend import CardReview, conversation_turns
+from analysis_backend import CardReview, ModelAnswerError, conversation_turns, infer
 from chat_backend import Citation, FollowupReply, InterviewReply, followup, interview, sources_for, transcript
+from chat_backend import InterviewState, InterviewItem, interview_state
 
 
 class ChatTests(unittest.TestCase):
+    def state(self, **overrides):
+        return InterviewState(items=[InterviewItem(topic=topic, status="미확인", patient_quote="", asked_count=0)
+            .model_copy(update=overrides.get(topic, {})) for topic in
+            ["시작 시점", "부위", "양상", "강도", "악화·완화 요인", "동반 증상", "일상 영향"]])
+
     def setUp(self):
         self.card = {"id": "a", "title": "손목", "conversation": "환자: 손목이 아파요.\nAI: 3일 쉬세요.",
                      "memo": "손목 통증", "document": "손목 건초염 의증. 2주 후 재진.", "questions": []}
@@ -33,13 +41,59 @@ class ChatTests(unittest.TestCase):
             {"role": "assistant", "content": "알겠습니다. 스트레칭을 해보셨나요?"},
             {"role": "user", "content": "아니 안해봤어."},
         ]
-        repeated = InterviewReply(message="스트레칭을 해보셨나요?")
-        replacement = InterviewReply(message="어떤 동작을 할 때 통증이 더 심해지나요?")
+        repeated = InterviewReply(message="스트레칭을 해보셨나요?", topic="악화·완화 요인")
+        replacement = InterviewReply(message="어떤 동작을 할 때 통증이 더 심해지나요?", topic="악화·완화 요인")
         with patch("chat_backend.infer", side_effect=[
-            repeated, replacement, CardReview(valid=True, issues=[])
+            self.state(), repeated, replacement, CardReview(valid=True, issues=[])
         ]) as infer:
             self.assertEqual(interview(messages), replacement.message)
-        self.assertEqual(infer.call_args_list[1].args[1]["rejected_reply"], repeated.message)
+        self.assertEqual(infer.call_args_list[2].args[1]["rejected_reply"], repeated.message)
+
+    def test_known_unknown_and_twice_asked_topics_are_blocked(self):
+        for status, count in [("확인됨", 0), ("모름", 1), ("불명확", 2)]:
+            state = self.state(**{"부위": {"status": status, "asked_count": count, "patient_quote": "배"}})
+            with self.subTest(status=status), patch("chat_backend.infer", side_effect=[
+                state, InterviewReply(message="어디가 아픈가요?", topic="부위"),
+                InterviewReply(message="어느 부위가 아픈가요?", topic="부위"),
+            ]) as model:
+                result = interview([{"role": "user", "content": "배"}])
+            self.assertIn("진료 카드 만들기", result)
+            self.assertNotIn("부위", model.call_args_list[1].args[1]["allowed_topics"])
+
+    def test_one_clarification_with_choices_can_pass(self):
+        state = self.state(**{"부위": {"status": "불명확", "asked_count": 1, "patient_quote": "배"}})
+        reply = InterviewReply(message="배 전체인가요, 오른쪽이나 왼쪽 중 아픈 곳이 있나요?", topic="부위")
+        with patch("chat_backend.infer", side_effect=[state, reply, CardReview(valid=True, issues=[])]):
+            self.assertEqual(interview([{"role": "user", "content": "배"}]), reply.message)
+
+    def test_state_rejects_invented_patient_quote(self):
+        state = self.state(**{"부위": {"status": "확인됨", "patient_quote": "오른쪽 손목"}})
+        with patch("chat_backend.infer", return_value=state):
+            with self.assertRaisesRegex(ModelAnswerError, "환자 원문"):
+                interview_state([{"role": "user", "content": "배가 아파요"}])
+
+    def test_review_failure_hands_off_but_connection_failure_is_not_hidden(self):
+        reply = InterviewReply(message="언제 시작했나요?", topic="시작 시점")
+        with patch("chat_backend.infer", side_effect=[self.state(), reply,
+            CardReview(valid=False, issues=["검토 실패"]), reply, CardReview(valid=False, issues=["검토 실패"])]):
+            self.assertIn("진료 카드 만들기", interview([]))
+        with patch("chat_backend.infer", side_effect=ModelAnswerError("서버에 연결할 수 없습니다")):
+            with self.assertRaisesRegex(ModelAnswerError, "서버에 연결"):
+                interview([])
+
+    def test_model_failures_explain_what_to_check(self):
+        failures = [
+            (URLError(ConnectionRefusedError()), "서버에 연결할 수 없습니다"),
+            (URLError(TimeoutError()), "응답 시간이 초과"),
+            (HTTPError("http://localhost/api/chat", 404, "not found", None, None), "모델 또는 API 경로"),
+        ]
+        for error, message in failures:
+            with self.subTest(message=message), patch("analysis_backend.urlopen", side_effect=error):
+                with self.assertRaisesRegex(ModelAnswerError, message):
+                    infer("상담", {}, InterviewReply)
+        with patch("analysis_backend.urlopen", return_value=BytesIO(b'{"message":{"content":"{}"}}')):
+            with self.assertRaisesRegex(ModelAnswerError, "응답의 형식을 검증하지 못했습니다"):
+                infer("상담", {}, InterviewReply)
 
     def test_validated_quote_is_returned(self):
         with patch("chat_backend.infer", side_effect=[self.reply(), CardReview(valid=True, issues=[])]):
@@ -67,9 +121,10 @@ class ChatTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.object(storage, "DB_PATH", Path(directory)/"cards.db"):
             app = AppTest.from_file("app.py").run()
             next(t for t in app.text_area if t.label == "증상이나 궁금한 점").set_value("손목이 아파요")
-            with patch("chat_ui.interview", side_effect=ValueError("offline")):
+            with patch("chat_ui.interview", side_effect=ModelAnswerError("Ollama 서버에 연결할 수 없습니다.")):
                 next(b for b in app.button if b.label == "상담 보내기").click().run()
             self.assertFalse(app.exception)
+            self.assertIn("Ollama 서버에 연결할 수 없습니다.", app.error[0].value)
             self.assertEqual(len(app.session_state.interview_messages), 1)
             with patch("chat_ui.interview", return_value="언제 시작했나요?"):
                 next(b for b in app.button if b.label == "상담 답변 다시 받기").click().run()
