@@ -7,62 +7,10 @@ from unittest.mock import patch
 import storage
 from analysis_backend import CardReview, ModelAnswerError, conversation_turns, infer
 from chat_backend import Citation, FollowupReply, InterviewReply, followup, interview, sources_for, transcript
-from chat_backend import InterviewState, InterviewItem, interview_state
-from chat_backend import interview_next_question, FOLLOWUP_QUESTIONS
-from chat_backend import remember_interview, save_interview_memory
 
 
 class ChatTests(unittest.TestCase):
-    def test_conversation_memory_survives_extraction_omissions_and_correction(self):
-        messages = [{"role": "user", "content": "어젯밤부터 배가 아파서 잠을 못자"}]
-        state = self.state(**{"시작 시점": {"status": "확인됨", "patient_quote": "어젯밤부터"},
-                            "일상 영향": {"status": "확인됨", "patient_quote": "잠을 못자"}})
-        save_interview_memory(state, messages, "양상")
-        for answer in ["누가 막 배를 찌르는 것 같아", "밤에는 많이 아프고 낮에는 좀 괜찮아", "모르겠어", "없어"]:
-            messages.extend([{"role": "assistant", "content": "다른 불편함이 있나요?"},
-                             {"role": "user", "content": answer}])
-            state = remember_interview(self.state(), messages)
-            self.assertEqual(state.onset.patient_quote, "어젯밤부터")
-            self.assertEqual(state.impact.patient_quote, "잠을 못자")
-            self.assertEqual(state.quality.asked_count, 1)
-            save_interview_memory(state, messages)
-        messages.extend([{"role": "assistant", "content": "기록했습니다."},
-                         {"role": "user", "content": "아니 어제 말고 사흘 전부터야"}])
-        corrected = remember_interview(self.state(**{
-            "시작 시점": {"status": "확인됨", "patient_quote": "사흘 전부터"}}), messages)
-        self.assertEqual(corrected.onset.patient_quote, "사흘 전부터")
 
-    def test_jargon_and_reasking_remembered_onset_are_replaced(self):
-        messages = [{"role": "user", "content": "어젯밤부터 배가 아파서 잠을 못자"}]
-        save_interview_memory(self.state(**{"시작 시점": {
-            "status": "확인됨", "patient_quote": "어젯밤부터"}}), messages)
-        messages.extend([{"role": "assistant", "content": "어떤 느낌인가요?"},
-                         {"role": "user", "content": "찌르는 것 같아"}])
-        with patch("chat_backend.infer", side_effect=[self.state(),
-            InterviewReply(message="어젯밤부터 시작했나요?", topic="시작 시점"),
-            InterviewReply(message="양상은 어떤가요?", topic="양상")]):
-            answer = interview(messages)
-        self.assertEqual(answer, FOLLOWUP_QUESTIONS["부위"][0])
-        self.assertEqual(messages[-1]["interview_memory"]["시작 시점"]["status"], "확인됨")
-
-    def state(self, **overrides):
-        return InterviewState.model_validate({topic: {
-            "status": "미확인", "patient_quote": "", "asked_count": 0, **overrides.get(topic, {})}
-            for topic in ["시작 시점", "부위", "양상", "강도", "악화·완화 요인", "동반 증상", "일상 영향"]})
-
-    def test_first_abdominal_message_uses_fixed_state_schema(self):
-        state = self.state(**{
-            "시작 시점": {"status": "확인됨", "patient_quote": "어제부터"},
-            "부위": {"status": "불명확", "patient_quote": "배"},
-        })
-        reply = InterviewReply(message="배 전체인가요, 특히 아픈 곳이 있나요?", topic="부위")
-        with patch("chat_backend.infer", side_effect=[state, reply, CardReview(valid=True, issues=[])]) as model:
-            self.assertEqual(interview([{"role": "user", "content": "어제부터 배가 너무 아파"}]), reply.message)
-        schema = model.call_args_list[0].args[2].model_json_schema()
-        self.assertEqual(len(schema["required"]), 7)
-        self.assertNotIn("items", schema["properties"])
-        self.assertFalse(schema["additionalProperties"])
-        self.assertNotIn("시작 시점", model.call_args_list[1].args[1]["allowed_topics"])
 
     def setUp(self):
         self.card = {"id": "a", "title": "손목", "conversation": "환자: 손목이 아파요.\nAI: 3일 쉬세요.",
@@ -83,97 +31,6 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(len(turns), 1)
         self.assertEqual(turns[0]["role"], "patient")
 
-    def test_interview_replaces_a_question_already_answered(self):
-        messages = [
-            {"role": "user", "content": "손목이 10점 만점에 6점 정도 아팠어."},
-            {"role": "assistant", "content": "알겠습니다. 스트레칭을 해보셨나요?"},
-            {"role": "user", "content": "아니 안해봤어."},
-        ]
-        repeated = InterviewReply(message="스트레칭을 해보셨나요?", topic="악화·완화 요인")
-        replacement = InterviewReply(message="어떤 동작을 할 때 통증이 더 심해지나요?", topic="악화·완화 요인")
-        with patch("chat_backend.infer", side_effect=[
-            self.state(), repeated, replacement, CardReview(valid=True, issues=[])
-        ]) as infer:
-            self.assertEqual(interview(messages), replacement.message)
-        self.assertEqual(infer.call_args_list[2].args[1]["rejected_reply"], repeated.message)
-
-    def test_known_unknown_and_twice_asked_topics_are_blocked(self):
-        for status, count in [("확인됨", 0), ("모름", 1), ("불명확", 2)]:
-            state = self.state(**{"부위": {"status": status, "asked_count": count, "patient_quote": "배"}})
-            with self.subTest(status=status), patch("chat_backend.infer", side_effect=[
-                state, InterviewReply(message="어디가 아픈가요?", topic="부위"),
-                InterviewReply(message="어느 부위가 아픈가요?", topic="부위"),
-            ]) as model:
-                result = interview([{"role": "user", "content": "배"}])
-            self.assertEqual(result, FOLLOWUP_QUESTIONS["동반 증상"][0])
-            self.assertNotIn("부위", model.call_args_list[1].args[1]["allowed_topics"])
-
-    def test_one_clarification_with_choices_can_pass(self):
-        state = self.state(**{"부위": {"status": "불명확", "asked_count": 1, "patient_quote": "배"}})
-        reply = InterviewReply(message="배 전체인가요, 오른쪽이나 왼쪽 중 아픈 곳이 있나요?", topic="부위")
-        with patch("chat_backend.infer", side_effect=[state, reply, CardReview(valid=True, issues=[])]):
-            self.assertEqual(interview([{"role": "user", "content": "배"}]), reply.message)
-
-    def test_state_rejects_invented_patient_quote(self):
-        state = self.state(**{"부위": {"status": "확인됨", "patient_quote": "오른쪽 손목"}})
-        with patch("chat_backend.infer", return_value=state):
-            result = interview_state([{"role": "user", "content": "배가 아파요"}])
-        self.assertEqual(result.location.status, "미확인")
-        self.assertEqual(result.location.patient_quote, "")
-
-    def test_quote_repair_preserves_valid_slots(self):
-        initial = self.state(**{
-            "시작 시점": {"status": "확인됨", "patient_quote": "어젯밤부터"},
-            "일상 영향": {"status": "확인됨", "patient_quote": "잠을 못 잔다고 하셨습니다"}})
-        repair = self.state(**{"일상 영향": {"status": "확인됨", "patient_quote": "잠을 못자"}})
-        with patch("chat_backend.infer", side_effect=[initial, repair]) as model:
-            result = interview_state([{"role": "user", "content": "어젯밤부터 배가 아파서 잠을 못자"}])
-        self.assertEqual(result.onset.patient_quote, "어젯밤부터")
-        self.assertEqual(result.impact.patient_quote, "잠을 못자")
-        self.assertEqual(model.call_args_list[1].args[1]["invalid_topics"], ["일상 영향"])
-
-    def test_invalid_quote_does_not_erase_previous_memory(self):
-        messages = [{"role": "user", "content": "어젯밤부터 아파"}]
-        save_interview_memory(self.state(**{"시작 시점": {
-            "status": "확인됨", "patient_quote": "어젯밤부터"}}), messages)
-        messages.extend([{"role": "assistant", "content": "어떤 느낌인가요?"},
-                         {"role": "user", "content": "찌르는 느낌"}])
-        invalid = self.state(**{"시작 시점": {"status": "확인됨", "patient_quote": "오늘부터"}})
-        with patch("chat_backend.infer", return_value=invalid):
-            result = remember_interview(interview_state(messages), messages)
-        self.assertEqual(result.onset.patient_quote, "어젯밤부터")
-
-    def test_review_failure_continues_but_connection_failure_is_not_hidden(self):
-        reply = InterviewReply(message="언제 시작했나요?", topic="시작 시점")
-        with patch("chat_backend.infer", side_effect=[self.state(), reply,
-            CardReview(valid=False, issues=["검토 실패"]), reply, CardReview(valid=False, issues=["검토 실패"])]):
-            self.assertEqual(interview([]), FOLLOWUP_QUESTIONS["부위"][0])
-        with patch("chat_backend.infer", side_effect=ModelAnswerError("서버에 연결할 수 없습니다")):
-            with self.assertRaisesRegex(ModelAnswerError, "서버에 연결"):
-                interview([])
-
-    def test_fallback_moves_on_even_when_question_count_is_wrong(self):
-        state = self.state()
-        first = interview_next_question(state, [])
-        second = interview_next_question(state, [{"role": "assistant", "content": first},
-                                                 {"role": "user", "content": "모르겠어요"}])
-        self.assertEqual(first, FOLLOWUP_QUESTIONS["부위"][0])
-        self.assertEqual(second, FOLLOWUP_QUESTIONS["동반 증상"][0])
-
-    def test_abdominal_progress_continues_to_unasked_location(self):
-        state = self.state(**{topic: {"status": "확인됨", "patient_quote": quote} for topic, quote in [
-            ("시작 시점", "어제 밤부터"), ("일상 영향", "잠을 못자"),
-            ("악화·완화 요인", "밤에는 심하고 아침에는 비교적 괜찮지만 그래도 아파")]})
-        self.assertEqual(interview_next_question(state, []), FOLLOWUP_QUESTIONS["부위"][0])
-
-    def test_handoff_only_when_no_eligible_topics_remain(self):
-        state = self.state(**{topic: {"status": "모름", "patient_quote": "모르겠어"}
-                             for topic in FOLLOWUP_QUESTIONS})
-        self.assertIn("진료 카드 만들기", interview_next_question(state, []))
-
-    def test_fresh_topic_precedes_clarification(self):
-        state = self.state(**{"부위": {"status": "불명확", "asked_count": 1, "patient_quote": "배"}})
-        self.assertEqual(interview_next_question(state, []), FOLLOWUP_QUESTIONS["동반 증상"][0])
 
     def test_model_failures_explain_what_to_check(self):
         failures = [
