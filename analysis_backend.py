@@ -3,11 +3,16 @@
 import json
 import os
 import re
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from pydantic import BaseModel, Field
 from pathlib import Path
 
 from shared_chat import has_failed_response
+
+
+class ModelAnswerError(ValueError):
+    """A model failure with a message safe to show in the app."""
 
 
 def memo_lines(memo):
@@ -121,11 +126,13 @@ def validate_card(result, turns):
                 raise ValueError(f"환자 원문 검증 실패 — 존재하지 않는 발화 번호를 참조했습니다. {detail}")
             if source["role"] != "patient":
                 raise ValueError(f"환자 원문 검증 실패 — AI 발화를 환자 근거로 참조했습니다. {detail}")
-            if not evidence or evidence not in source["text"]:
+            original = resolve_ocr_quote(source["text"], evidence)
+            if original is None:
                 raise ValueError(
                     f"환자 원문 검증 실패 — 모델의 인용이 해당 발화와 일치하지 않습니다. {detail}\n"
                     f"모델 인용: {evidence!r}\n해당 환자 원문: {source['text']!r}"
                 )
+            quote.evidence = original
         last_patient_turn = max(quote.turn_id for quote in item.patient_quotes)
         for context in item.context:
             parent = sources.get(context.turn_id)
@@ -197,7 +204,9 @@ def suggest_document_questions(document, questions):
     existing = [q["text"] for q in questions]
     data = {"document": document, "existing_questions": existing}
     result = infer(
-        "의료 문서에서 진단명과 소견을 findings로 추출하고 쉬운 설명을 붙이세요. "
+        "저장된 의료 문서의 진단명, 소견, 검사 결과, 진료 계획 중 중요한 원문을 findings로 추출하세요. "
+        "explanation은 해당 문장에 나온 용어와 뜻을 환자가 읽기 쉬운 말로 1~2문장 안에 풀어쓰세요. "
+        "약어·코드의 뜻이나 수치의 해석이 문서에서 분명하지 않으면 추측하지 마세요. "
         "각 evidence는 OCR 문서에서 연속으로 정확히 복사하세요. 의증·추정은 그대로 보존하세요. "
         "OCR에 임상적추정과 최종진단이 함께 있으면 체크 여부를 추정하지 마세요. "
         "문서에 없는 진단, 회복 기간, 치료 지시를 만들지 마세요. "
@@ -206,7 +215,9 @@ def suggest_document_questions(document, questions):
         "예: 보조기 착용은 있으나 착용 시간이 없으면 착용 시간을 질문할 수 있습니다. "
         "기존 질문과 의미가 겹치거나 문서에 이미 답이 있는 질문은 제외하세요. "
         "인적사항, 기관명, 테스트 문구는 추천 근거로 쓰지 마세요. "
-        "각 후보에 관련 원문 evidence와 왜 확인할 필요가 있는지 reason을 작성하세요. "
+        "각 후보의 evidence는 바로 관련된 findings 항목의 evidence와 똑같이 복사하세요. "
+        "질문의 근거가 되는 원문은 쉬운 설명과 함께 findings에도 포함하세요. "
+        "각 후보에 왜 확인할 필요가 있는지 reason을 작성하세요. "
         "근거가 부족하면 억지로 채우지 말고 빈 목록을 반환하세요.",
         data, DocumentGuidance,
     )
@@ -222,9 +233,13 @@ def suggest_document_questions(document, questions):
             unique.append(suggestion)
             seen.add(suggestion.text.strip())
     result.suggestions = unique
+    finding_quotes = {finding.evidence for finding in result.findings}
+    if any(suggestion.evidence not in finding_quotes for suggestion in result.suggestions):
+        raise ValueError("추천 질문과 쉬운 설명을 같은 원문에 연결하지 못했습니다. 다시 시도해 주세요.")
     review = infer(
-        "문서와 초안을 검토하세요. 의증을 확정 진단으로 바꾸거나 OCR 체크 상태를 추측하거나 "
-        "문서에 없는 치료 지시를 설명하면 valid=false입니다. 추천 질문은 연결된 원문과 직접 관련되고 "
+        "문서, 인용 원문과 쉬운 설명을 대조하세요. 의증을 확정 진단으로 바꾸거나 OCR 체크 상태를 추측하거나 "
+        "문서에 없는 검사 결과, 수치 해석, 치료 지시를 추가하면 valid=false입니다. "
+        "추천 질문은 연결된 원문 및 쉬운 설명과 직접 관련되고 "
         "문서에 답이 없으며 기존 질문 및 후보끼리 의미가 겹치지 않아야 합니다. "
         "관련성이 낮거나 중복되거나 근거와 무관한 후보가 있으면 valid=false입니다. "
         "통과하면 valid=true, issues=[]를 반환하세요.",
@@ -238,7 +253,7 @@ def suggest_document_questions(document, questions):
 def infer(instruction, data, result_type, max_input_chars=6000):
     serialized = json.dumps(data, ensure_ascii=False)
     if len(serialized) > max_input_chars:
-        raise ValueError(f"구조화된 입력이 {max_input_chars:,}자를 초과했습니다. 상담이나 문서를 줄여 주세요.")
+        raise ModelAnswerError(f"입력이 {max_input_chars:,}자를 초과했습니다. 현재 내용으로 카드를 만들거나 문서를 줄여 주세요.")
     payload = {
         "model": os.getenv("OLLAMA_MODEL", "qwen3:8b"),
         "stream": False, "think": False,
@@ -251,11 +266,26 @@ def infer(instruction, data, result_type, max_input_chars=6000):
     }
     url = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/") + "/api/chat"
     request = Request(url, data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
-    with urlopen(request, timeout=180) as response:
-        result = json.load(response)
-    if result.get("done_reason") == "length":
-        raise ValueError("모델 응답이 길이 제한으로 중단되었습니다.")
-    return result_type.model_validate_json(result["message"]["content"])
+    try:
+        with urlopen(request, timeout=180) as response:
+            result = json.load(response)
+        if not isinstance(result, dict):
+            raise TypeError("expected Ollama response object")
+        if result.get("done_reason") == "length":
+            raise ModelAnswerError("모델 응답이 길이 제한으로 중단되었습니다.")
+        return result_type.model_validate_json(result["message"]["content"])
+    except HTTPError as error:
+        if error.code == 404:
+            raise ModelAnswerError("Ollama가 모델 또는 API 경로를 찾지 못했습니다. 모델 목록과 서버 주소를 확인해 주세요.") from error
+        raise ModelAnswerError(f"Ollama가 요청을 처리하지 못했습니다 (HTTP {error.code}). 서버 로그를 확인해 주세요.") from error
+    except (URLError, TimeoutError) as error:
+        if isinstance(error, TimeoutError) or isinstance(getattr(error, "reason", None), TimeoutError):
+            raise ModelAnswerError("Ollama 응답 시간이 초과되었습니다. 잠시 후 답변을 다시 받아 주세요.") from error
+        raise ModelAnswerError("Ollama 서버에 연결할 수 없습니다. 서버에서 Ollama가 실행 중인지 확인해 주세요.") from error
+    except ModelAnswerError:
+        raise
+    except (ValueError, KeyError, TypeError) as error:
+        raise ModelAnswerError("모델 응답의 형식을 검증하지 못했습니다. 답변을 다시 받아 주세요.") from error
 
 
 def analyze_conversation(conversation, live=False):
