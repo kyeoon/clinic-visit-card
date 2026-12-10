@@ -14,20 +14,39 @@ class InterviewReply(BaseModel):
 Topic = Literal["시작 시점", "부위", "양상", "강도", "악화·완화 요인", "동반 증상", "일상 영향"]
 
 
-class InterviewItem(BaseModel):
-    topic: Topic
+class InterviewSlot(BaseModel):
+    model_config = {"extra": "forbid"}
     status: Literal["확인됨", "모름", "불명확", "미확인"]
     patient_quote: str
     asked_count: int = Field(ge=0)
 
 
+class InterviewItem(InterviewSlot):
+    topic: Topic
+
+
 class InterviewState(BaseModel):
-    items: list[InterviewItem]
+    model_config = {"extra": "forbid", "populate_by_name": True}
+    onset: InterviewSlot = Field(alias="시작 시점")
+    location: InterviewSlot = Field(alias="부위")
+    quality: InterviewSlot = Field(alias="양상")
+    severity: InterviewSlot = Field(alias="강도")
+    triggers: InterviewSlot = Field(alias="악화·완화 요인")
+    associated: InterviewSlot = Field(alias="동반 증상")
+    impact: InterviewSlot = Field(alias="일상 영향")
+
+    @property
+    def items(self):
+        return [InterviewItem(topic=field.alias, **getattr(self, name).model_dump())
+                for name, field in type(self).model_fields.items()]
 
 
 def interview_state(messages):
     state = infer(
-        "상담 진행 상태를 추출하세요. 각 항목을 한 번씩 기록하세요. 환자의 직접 발화만 사실로 사용하고 "
+        "상담 진행 상태를 추출하세요. 스키마의 일곱 고정 필드를 모두 채우세요. "
+        "한 항목에 여러 정보가 있으면 patient_quote에 대표 원문 하나를 기록하세요. "
+        "아직 언급하지 않은 항목도 미확인, patient_quote 빈 문자열, asked_count 0으로 채우세요. "
+        "환자의 직접 발화만 사실로 사용하고 "
         "patient_quote에는 해당 환자 발화의 연속 원문을 복사하세요. 미확인은 빈 문자열입니다. "
         "부정도 확인된 답이고, 모르겠다거나 답변을 원하지 않으면 모름입니다. 정정은 최신 발화를 따르세요. "
         "찌르는 느낌은 양상이며 정확한 위치가 아닙니다. 배만 언급했다면 부위는 불명확입니다. "
@@ -36,17 +55,11 @@ def interview_state(messages):
         {"messages": messages}, InterviewState, max_input_chars=16000,
     )
     patient_texts = [m["content"] for m in messages if m["role"] == "user"]
-    seen = set()
     for item in state.items:
-        if item.topic in seen:
-            raise ModelAnswerError("상담 진행 상태를 검증하지 못했습니다. 답변을 다시 받아 주세요.")
-        seen.add(item.topic)
         if item.status != "미확인" and (not item.patient_quote or not any(
             resolve_ocr_quote(text, item.patient_quote) is not None for text in patient_texts
         )):
             raise ModelAnswerError("상담 상태의 환자 원문을 확인하지 못했습니다. 답변을 다시 받아 주세요.")
-    if len(seen) != 7:
-        raise ModelAnswerError("상담 진행 상태가 누락되었습니다. 답변을 다시 받아 주세요.")
     return state
 
 
@@ -103,7 +116,7 @@ def interview(messages):
         for message in messages if message["role"] == "assistant"
         for question in interview_questions(message["content"])
     }
-    data = {"messages": messages, "state": state.model_dump(), "allowed_topics": allowed}
+    data = {"messages": messages, "state": state.model_dump(by_alias=True), "allowed_topics": allowed}
     for attempt in range(2):
         result = infer(prompt, data, InterviewReply, max_input_chars=16000)
         if result.topic and result.topic not in allowed:

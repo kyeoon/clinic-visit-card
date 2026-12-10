@@ -12,9 +12,23 @@ from chat_backend import InterviewState, InterviewItem, interview_state
 
 class ChatTests(unittest.TestCase):
     def state(self, **overrides):
-        return InterviewState(items=[InterviewItem(topic=topic, status="미확인", patient_quote="", asked_count=0)
-            .model_copy(update=overrides.get(topic, {})) for topic in
-            ["시작 시점", "부위", "양상", "강도", "악화·완화 요인", "동반 증상", "일상 영향"]])
+        return InterviewState.model_validate({topic: {
+            "status": "미확인", "patient_quote": "", "asked_count": 0, **overrides.get(topic, {})}
+            for topic in ["시작 시점", "부위", "양상", "강도", "악화·완화 요인", "동반 증상", "일상 영향"]})
+
+    def test_first_abdominal_message_uses_fixed_state_schema(self):
+        state = self.state(**{
+            "시작 시점": {"status": "확인됨", "patient_quote": "어제부터"},
+            "부위": {"status": "불명확", "patient_quote": "배"},
+        })
+        reply = InterviewReply(message="배 전체인가요, 특히 아픈 곳이 있나요?", topic="부위")
+        with patch("chat_backend.infer", side_effect=[state, reply, CardReview(valid=True, issues=[])]) as model:
+            self.assertEqual(interview([{"role": "user", "content": "어제부터 배가 너무 아파"}]), reply.message)
+        schema = model.call_args_list[0].args[2].model_json_schema()
+        self.assertEqual(len(schema["required"]), 7)
+        self.assertNotIn("items", schema["properties"])
+        self.assertFalse(schema["additionalProperties"])
+        self.assertNotIn("시작 시점", model.call_args_list[1].args[1]["allowed_topics"])
 
     def setUp(self):
         self.card = {"id": "a", "title": "손목", "conversation": "환자: 손목이 아파요.\nAI: 3일 쉬세요.",
