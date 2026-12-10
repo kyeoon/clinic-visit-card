@@ -95,6 +95,32 @@ class ChatTests(unittest.TestCase):
             app.selectbox[0].select(new_id).run()
             self.assertEqual(len(app.session_state.card["followup_messages"]), 2)
 
+    def test_followup_shows_inline_evidence_and_save_action_in_abstention(self):
+        from streamlit.testing.v1 import AppTest
+
+        self.card["followup_messages"] = [
+            {"role": "user", "content": "언제 재진하나요?"},
+            {"role": "assistant", "content": "2주 후 재진입니다.", "supported": True,
+             "citations": [{"kind": "사용자가 확인한 OCR 문서", "evidence": "2주 후 재진."}]},
+            {"role": "user", "content": "완전히 회복하려면 얼마나 걸리나요?"},
+            {"role": "assistant", "content": "자료가 부족합니다.", "supported": False, "citations": []},
+        ]
+        with tempfile.TemporaryDirectory() as directory, patch.object(storage, "DB_PATH", Path(directory)/"cards.db"):
+            storage.save_card(self.card)
+            app = AppTest.from_file("app.py").run()
+            supported_reply = app.chat_message[1]
+            self.assertIn("답변 가능", supported_reply.get("success")[0].value)
+            self.assertEqual(supported_reply.get("text")[0].value, "2주 후 재진.")
+            self.assertFalse(supported_reply.get("expander"))
+
+            self.assertFalse(app.chat_message[2].get("button"))
+            abstention = app.chat_message[3]
+            self.assertIn("답변 보류", abstention.get("info")[0].value)
+            abstention.get("button")[0].click().run()
+            self.assertEqual([q["text"] for q in storage.load_card("a")["questions"]],
+                             ["완전히 회복하려면 얼마나 걸리나요?"])
+            self.assertTrue(app.chat_message[3].get("button")[0].disabled)
+
 
 if __name__ == "__main__":
     unittest.main()

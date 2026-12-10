@@ -47,6 +47,17 @@ def render_interview(title, persist):
     st.caption("작성 중인 상담은 현재 브라우저 세션에만 유지됩니다. 카드로 만들면 보관함에 저장됩니다.")
 
 
+def add_followup_question(card, question, index, persist):
+    added = any(q["text"] == question for q in card["questions"])
+    if st.button(
+        "질문 목록에 추가됨" if added else "의료진에게 물어볼 질문에 추가",
+        key=f"chat_add_{card['id']}_{index}",
+        disabled=added,
+    ):
+        card["questions"].append({"id": str(uuid4()), "text": question, "evidence": None, "confirmed": False})
+        persist(card)
+
+
 def render_followup(card, persist):
     st.subheader("기록을 바탕으로 질문하기")
     st.caption("이 카드의 환자 발화, 저장 문서, 직접 작성한 진료 답변 메모를 참고합니다. AI 답변은 의료진 확인 완료로 처리되지 않습니다.")
@@ -54,18 +65,25 @@ def render_followup(card, persist):
         st.info("진료 후 문서를 저장하면 문서 내용도 함께 참고할 수 있습니다.")
     messages = card.setdefault("followup_messages", [])
     for index, message in enumerate(messages):
+        is_reply = message["role"] == "assistant"
+        supported = message.get("supported")
         with st.chat_message(message["role"]):
+            if is_reply and supported is True and message.get("citations"):
+                st.success("답변 가능 · 저장 자료에서 근거 확인")
+            elif is_reply and supported is False:
+                st.info("답변 보류 · 저장 자료에서 확인할 수 없음")
             st.write(message["content"])
-            for citation in message.get("citations", []):
-                with st.expander(citation["kind"] + " · 근거 원문"):
+            if is_reply:
+                for citation in message.get("citations", []):
+                    st.caption("근거 원문 · " + citation["kind"])
                     st.text(citation["evidence"])
-            if message["role"] == "assistant":
+                if supported is False and index > 0 and messages[index - 1]["role"] == "user":
+                    add_followup_question(card, messages[index - 1]["content"], index - 1, persist)
                 st.caption("답변 당시 저장 자료 기준입니다. 문서가 바뀌면 다시 질문해 주세요.")
         if message["role"] == "user":
-            added = any(q["text"] == message["content"] for q in card["questions"])
-            if st.button("질문에 추가됨" if added else "의료진에게 물어볼 질문에 추가", key=f"chat_add_{card['id']}_{index}", disabled=added):
-                card["questions"].append({"id": str(uuid4()), "text": message["content"], "evidence": None, "confirmed": False})
-                persist(card)
+            next_message = messages[index + 1] if index + 1 < len(messages) else None
+            if not (next_message and next_message["role"] == "assistant" and next_message.get("supported") is False):
+                add_followup_question(card, message["content"], index, persist)
     if error := st.session_state.pop("chat_error", None):
         st.error(error)
     pending = bool(messages and messages[-1]["role"] == "user")
