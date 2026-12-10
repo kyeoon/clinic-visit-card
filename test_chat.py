@@ -8,6 +8,7 @@ import storage
 from analysis_backend import CardReview, ModelAnswerError, conversation_turns, infer
 from chat_backend import Citation, FollowupReply, InterviewReply, followup, interview, sources_for, transcript
 from chat_backend import InterviewState, InterviewItem, interview_state
+from chat_backend import interview_next_question, FOLLOWUP_QUESTIONS
 
 
 class ChatTests(unittest.TestCase):
@@ -71,7 +72,7 @@ class ChatTests(unittest.TestCase):
                 InterviewReply(message="어느 부위가 아픈가요?", topic="부위"),
             ]) as model:
                 result = interview([{"role": "user", "content": "배"}])
-            self.assertIn("진료 카드 만들기", result)
+            self.assertEqual(result, FOLLOWUP_QUESTIONS["동반 증상"][0])
             self.assertNotIn("부위", model.call_args_list[1].args[1]["allowed_topics"])
 
     def test_one_clarification_with_choices_can_pass(self):
@@ -86,14 +87,37 @@ class ChatTests(unittest.TestCase):
             with self.assertRaisesRegex(ModelAnswerError, "환자 원문"):
                 interview_state([{"role": "user", "content": "배가 아파요"}])
 
-    def test_review_failure_hands_off_but_connection_failure_is_not_hidden(self):
+    def test_review_failure_continues_but_connection_failure_is_not_hidden(self):
         reply = InterviewReply(message="언제 시작했나요?", topic="시작 시점")
         with patch("chat_backend.infer", side_effect=[self.state(), reply,
             CardReview(valid=False, issues=["검토 실패"]), reply, CardReview(valid=False, issues=["검토 실패"])]):
-            self.assertIn("진료 카드 만들기", interview([]))
+            self.assertEqual(interview([]), FOLLOWUP_QUESTIONS["부위"][0])
         with patch("chat_backend.infer", side_effect=ModelAnswerError("서버에 연결할 수 없습니다")):
             with self.assertRaisesRegex(ModelAnswerError, "서버에 연결"):
                 interview([])
+
+    def test_fallback_moves_on_even_when_question_count_is_wrong(self):
+        state = self.state()
+        first = interview_next_question(state, [])
+        second = interview_next_question(state, [{"role": "assistant", "content": first},
+                                                 {"role": "user", "content": "모르겠어요"}])
+        self.assertEqual(first, FOLLOWUP_QUESTIONS["부위"][0])
+        self.assertEqual(second, FOLLOWUP_QUESTIONS["동반 증상"][0])
+
+    def test_abdominal_progress_continues_to_unasked_location(self):
+        state = self.state(**{topic: {"status": "확인됨", "patient_quote": quote} for topic, quote in [
+            ("시작 시점", "어제 밤부터"), ("일상 영향", "잠을 못자"),
+            ("악화·완화 요인", "밤에는 심하고 아침에는 비교적 괜찮지만 그래도 아파")]})
+        self.assertEqual(interview_next_question(state, []), FOLLOWUP_QUESTIONS["부위"][0])
+
+    def test_handoff_only_when_no_eligible_topics_remain(self):
+        state = self.state(**{topic: {"status": "모름", "patient_quote": "모르겠어"}
+                             for topic in FOLLOWUP_QUESTIONS})
+        self.assertIn("진료 카드 만들기", interview_next_question(state, []))
+
+    def test_fresh_topic_precedes_clarification(self):
+        state = self.state(**{"부위": {"status": "불명확", "asked_count": 1, "patient_quote": "배"}})
+        self.assertEqual(interview_next_question(state, []), FOLLOWUP_QUESTIONS["동반 증상"][0])
 
     def test_model_failures_explain_what_to_check(self):
         failures = [

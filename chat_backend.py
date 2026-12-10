@@ -69,6 +69,41 @@ def interview_handoff():
             "이 안내는 증상이 안전하다는 판단이 아닙니다. 급박한 증상은 상담을 기다리지 말고 의료진의 도움을 받아 주세요.")
 
 
+FOLLOWUP_QUESTIONS = {
+    "부위": ("가장 불편한 곳이 어디인지 조금 더 알려주시겠어요? 넓게 아픈지, 특정 지점이 아픈지 말씀해 주세요. 구분하기 어려우면 모르겠다고 하셔도 괜찮아요.",
+             "위치를 구분하기 어렵다면 넘어가도 괜찮아요. 오른쪽·왼쪽 중 한쪽인지, 전체적으로 불편한지만 알려주시겠어요?"),
+    "동반 증상": ("말씀하신 불편함 외에 함께 나타나는 다른 증상이 있나요? 없다면 없다고 말씀해 주세요.",
+                   "다른 증상이 함께 있는지 구분하기 어려우신가요? 없거나 모르겠다고 답하셔도 괜찮아요."),
+    "양상": ("어떤 느낌으로 불편한가요? 찌르거나 쑤시는 느낌처럼 본인의 말로 설명해 주세요.",
+             "불편한 느낌을 표현하기 어렵다면 넘어가도 괜찮아요. 찌르는 느낌인지, 묵직한 느낌인지 구분이 되나요?"),
+    "강도": ("불편함의 정도를 0부터 10까지로 표현하면 어느 정도인가요? 숫자로 표현하기 어려워도 괜찮아요.",
+             "숫자로 표현하기 어렵다면, 불편함이 약한 편인지 심한 편인지 말씀해 주시겠어요?"),
+    "시작 시점": ("불편함은 언제부터 시작됐나요? 정확하지 않아도 대략 말씀해 주세요.",
+                   "시작 시점이 오늘인지, 며칠 전인지 정도는 기억나시나요? 모르겠다면 넘어가도 괜찮아요."),
+    "악화·완화 요인": ("불편함이 더 심해지거나 덜해지는 때가 있나요? 특별한 차이가 없다면 없다고 말씀해 주세요.",
+                        "시간이나 움직임에 따라 달라지는지 모르겠다면 넘어가도 괜찮아요. 떠오르는 상황이 있나요?"),
+    "일상 영향": ("이 불편함 때문에 평소 하던 일 중 어려워진 것이 있나요? 없다면 없다고 말씀해 주세요.",
+                   "일상에 어떤 영향을 주는지 구분하기 어렵다면 넘어가도 괜찮아요. 평소보다 하기 어려운 일이 떠오르나요?"),
+}
+
+
+def interview_next_question(state, messages):
+    """Continue from validated state without exposing a rejected model draft."""
+    previous = "\n".join(m["content"] for m in messages if m["role"] == "assistant")
+    candidates = [item for item in state.items
+                  if item.status in ("미확인", "불명확") and item.asked_count < 2]
+    # Prefer a fresh topic over another clarification. Never replay a fallback,
+    # even if the model undercounts previous questions on the following turn.
+    priority = list(FOLLOWUP_QUESTIONS)
+    candidates.sort(key=lambda item: (item.asked_count > 0, priority.index(item.topic)))
+    for item in candidates:
+        questions = FOLLOWUP_QUESTIONS[item.topic]
+        if any(question in previous for question in questions):
+            continue
+        return questions[1 if item.asked_count else 0]
+    return interview_handoff()
+
+
 class Citation(BaseModel):
     source_id: str
     evidence: str = Field(min_length=1)
@@ -140,7 +175,7 @@ def interview(messages):
             issues = review.issues or ["초안이 면담 검토를 통과하지 못했습니다."]
         if attempt == 0:
             data = {**data, "rejected_reply": result.message, "issues": issues}
-    return interview_handoff()
+    return interview_next_question(state, messages)
 
 
 def sources_for(card):
