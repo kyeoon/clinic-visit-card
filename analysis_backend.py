@@ -199,7 +199,9 @@ def suggest_document_questions(document, questions):
     existing = [q["text"] for q in questions]
     data = {"document": document, "existing_questions": existing}
     result = infer(
-        "의료 문서에서 진단명과 소견을 findings로 추출하고 쉬운 설명을 붙이세요. "
+        "저장된 의료 문서의 진단명, 소견, 검사 결과, 진료 계획 중 중요한 원문을 findings로 추출하세요. "
+        "explanation은 해당 문장에 나온 용어와 뜻을 환자가 읽기 쉬운 말로 1~2문장 안에 풀어쓰세요. "
+        "약어·코드의 뜻이나 수치의 해석이 문서에서 분명하지 않으면 추측하지 마세요. "
         "각 evidence는 OCR 문서에서 연속으로 정확히 복사하세요. 의증·추정은 그대로 보존하세요. "
         "OCR에 임상적추정과 최종진단이 함께 있으면 체크 여부를 추정하지 마세요. "
         "문서에 없는 진단, 회복 기간, 치료 지시를 만들지 마세요. "
@@ -208,7 +210,9 @@ def suggest_document_questions(document, questions):
         "예: 보조기 착용은 있으나 착용 시간이 없으면 착용 시간을 질문할 수 있습니다. "
         "기존 질문과 의미가 겹치거나 문서에 이미 답이 있는 질문은 제외하세요. "
         "인적사항, 기관명, 테스트 문구는 추천 근거로 쓰지 마세요. "
-        "각 후보에 관련 원문 evidence와 왜 확인할 필요가 있는지 reason을 작성하세요. "
+        "각 후보의 evidence는 바로 관련된 findings 항목의 evidence와 똑같이 복사하세요. "
+        "질문의 근거가 되는 원문은 쉬운 설명과 함께 findings에도 포함하세요. "
+        "각 후보에 왜 확인할 필요가 있는지 reason을 작성하세요. "
         "근거가 부족하면 억지로 채우지 말고 빈 목록을 반환하세요.",
         data, DocumentGuidance,
     )
@@ -224,9 +228,13 @@ def suggest_document_questions(document, questions):
             unique.append(suggestion)
             seen.add(suggestion.text.strip())
     result.suggestions = unique
+    finding_quotes = {finding.evidence for finding in result.findings}
+    if any(suggestion.evidence not in finding_quotes for suggestion in result.suggestions):
+        raise ValueError("추천 질문과 쉬운 설명을 같은 원문에 연결하지 못했습니다. 다시 시도해 주세요.")
     review = infer(
-        "문서와 초안을 검토하세요. 의증을 확정 진단으로 바꾸거나 OCR 체크 상태를 추측하거나 "
-        "문서에 없는 치료 지시를 설명하면 valid=false입니다. 추천 질문은 연결된 원문과 직접 관련되고 "
+        "문서, 인용 원문과 쉬운 설명을 대조하세요. 의증을 확정 진단으로 바꾸거나 OCR 체크 상태를 추측하거나 "
+        "문서에 없는 검사 결과, 수치 해석, 치료 지시를 추가하면 valid=false입니다. "
+        "추천 질문은 연결된 원문 및 쉬운 설명과 직접 관련되고 "
         "문서에 답이 없으며 기존 질문 및 후보끼리 의미가 겹치지 않아야 합니다. "
         "관련성이 낮거나 중복되거나 근거와 무관한 후보가 있으면 valid=false입니다. "
         "통과하면 valid=true, issues=[]를 반환하세요.",

@@ -7,7 +7,6 @@ import streamlit as st
 
 from analysis_backend import analyze_conversation, has_memo_instruction_echo, match_document, memo_lines
 from ocr_backend import read_image
-from shared_chat import read_shared_chat
 from storage import load_card, save_card, list_cards
 from card_export import export_html
 from chat_ui import render_interview, render_followup
@@ -26,7 +25,7 @@ st.markdown(
     .stMainBlockContainer, section[data-testid="stMain"] .block-container {
         max-width: 480px;
         padding-top: 3rem;
-        padding-bottom: 4rem;
+        padding-bottom: 7rem;
     }
     [data-testid="stMain"] h1.service-brand {
         display: flex;
@@ -73,7 +72,6 @@ st.markdown(
         background: #CFE4D8;
         color: #18362B;
     }
-    [data-testid="stMain"] [data-baseweb="tab"] { min-height: 2.9rem; }
     @media (min-width: 768px) {
         .stMainBlockContainer, section[data-testid="stMain"] .block-container {
             max-width: 640px;
@@ -82,12 +80,9 @@ st.markdown(
     }
     @media (max-width: 640px) {
         .stMainBlockContainer, section[data-testid="stMain"] .block-container {
-            padding: 2.5rem 1rem 3rem;
+            padding: 2.5rem 1rem 7rem;
         }
     }
-    [data-baseweb="tab-list"] { width: 100%; gap: .4rem; }
-    [data-baseweb="tab"] { flex: 1; justify-content: center; border-radius: .6rem; }
-    [data-baseweb="tab"][aria-selected="true"] { background: #DFEEE5; color: #23483A; }
     button p, label p { font-size: 1.12rem !important; }
     [data-testid="stAppViewContainer"] :is(input, textarea, [role="combobox"]) {
         font-size: 1.12rem;
@@ -100,19 +95,6 @@ st.markdown(
         color: #172E2B;
         white-space: pre-wrap;
     }
-    [data-testid="stMain"] hr.document-row-divider {
-        margin: 0;
-        border: 0;
-        border-top: 1px solid #DCE3DB;
-    }
-    [data-testid="stMain"] [role="tabpanel"] [data-testid="stHorizontalBlock"] {
-        flex-direction: column;
-        gap: .5rem;
-    }
-    [data-testid="stMain"] [role="tabpanel"] [data-testid="stHorizontalBlock"] > div {
-        width: 100%;
-        flex: 0 0 auto;
-    }
     [data-testid="stAppViewContainer"], [data-testid="stMain"], .main { background: #FFFFFF; }
     .stMainBlockContainer, [data-testid="stMain"] .block-container, .main .block-container {
         background: #FCFBF8;
@@ -120,21 +102,22 @@ st.markdown(
         height: auto;
         flex-shrink: 0;
     }
-    [role="tablist"] { display: flex !important; width: 100%; gap: .35rem; padding: .3rem; background: #EDF3EF; border-radius: .7rem; }
-    [role="tablist"] [role="tab"] {
-        flex: 1 1 0 !important;
-        min-width: 0;
-        justify-content: center;
-        padding: .7rem .25rem;
-        min-height: 3rem;
-        background: #F0F3ED;
-        border-radius: .5rem;
+    [data-testid="stVerticalBlock"]:has(> :is(.element-container, .stElementContainer) .bottom-nav-marker) {
+        position: fixed;
+        bottom: 0;
+        left: 50%;
+        transform: translateX(-50%);
+        width: min(100%, 640px);
+        z-index: 20;
+        background: #FCFBF8;
+        border-top: 1px solid #DFEEE5;
+        padding: .55rem .75rem calc(.55rem + env(safe-area-inset-bottom));
     }
-    [role="tablist"] [role="tab"][aria-selected="true"] {
-        background: #326653;
-        color: #FFFFFF;
-        font-weight: 700;
-    }
+    :is(.element-container, .stElementContainer):has(.bottom-nav-marker) { display: none; }
+    [data-testid="stVerticalBlock"]:has(> :is(.element-container, .stElementContainer) .bottom-nav-marker)
+        [data-testid="stHorizontalBlock"] { flex-wrap: nowrap; gap: .4rem; }
+    [data-testid="stVerticalBlock"]:has(> :is(.element-container, .stElementContainer) .bottom-nav-marker)
+        :is([data-testid="stColumn"], [data-testid="column"]) { flex: 1 1 0; min-width: 0; width: 0; }
     [data-testid="stExpander"] summary { padding: .25rem .15rem !important; min-height: 2rem; }
     [data-testid="stVerticalBlock"]:has(> :is(.element-container, .stElementContainer) [data-testid="stExpander"]) {
         gap: .65rem;
@@ -164,6 +147,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 st.session_state.setdefault("active_editor", None)
+st.session_state.setdefault("active_page", "상담")
 if "card" not in st.session_state:
     st.session_state.card = load_card()
 
@@ -177,12 +161,76 @@ def persist(card):
     st.rerun()
 
 
+def navigate(page):
+    st.session_state.active_page = page
+    st.session_state.active_editor = None
+
+
+def create_card(card):
+    navigate("진료 카드")
+    persist(card)
+
+
+def sync_draft(widget_key, draft_key):
+    st.session_state[draft_key] = st.session_state[widget_key]
+
+
+def render_document_questions(card, indexed_suggestions):
+    st.caption("다음 진료에서 물어볼 질문")
+    if not indexed_suggestions:
+        st.write("이 내용에 대해 추가로 추천할 질문이 없습니다.")
+    for index, suggestion in indexed_suggestions:
+        st.write(suggestion["text"])
+        st.caption(suggestion["reason"])
+        added = any(q["text"] == suggestion["text"] for q in card["questions"])
+        if st.button(
+            "질문 목록에 추가됨" if added else "질문 목록에 추가",
+            key=f"suggestion_{card['id']}_{index}",
+            disabled=added,
+        ):
+            card["questions"].append({
+                "id": str(uuid4()), "text": suggestion["text"],
+                "evidence": None, "confirmed": False,
+                "suggestion_source": suggestion["evidence"],
+            })
+            persist(card)
+
+
+def render_document_guidance(card, guidance):
+    st.subheader("문서 설명과 다음 진료 질문")
+    pending = list(enumerate(guidance["suggestions"]))
+    for index, finding in enumerate(guidance["findings"]):
+        if index:
+            st.divider()
+        st.caption("원문")
+        st.text(finding["evidence"])
+        st.caption("쉬운 설명")
+        st.write(finding["explanation"])
+        related = [(i, s) for i, s in pending if s["evidence"] == finding["evidence"]]
+        render_document_questions(card, related)
+        linked = {i for i, _ in related}
+        pending = [(i, s) for i, s in pending if i not in linked]
+    # Earlier cards can contain recommendations that have no paired explanation.
+    for index, suggestion in pending:
+        st.divider()
+        st.caption("원문")
+        st.text(suggestion["evidence"])
+        render_document_questions(card, [(index, suggestion)])
+    if not guidance["findings"] and not pending:
+        st.info("설명하거나 질문으로 만들 수 있는 내용을 찾지 못했습니다.")
+
+
 def start_card(conversation=""):
     st.session_state.card_picker = None
     st.session_state.new_card = True
     st.session_state.conversation = conversation
+    st.session_state.imported_share = False
+    st.session_state.pop("conversation_input", None)
+    st.session_state.pop("new_card_title_input", None)
+    st.session_state.pop("new_card_title", None)
+    st.session_state.pop("chat_error", None)
     st.session_state.interview_messages = []
-    st.session_state.active_editor = None
+    navigate("상담")
 
 
 def open_saved_conversation(card):
@@ -195,6 +243,8 @@ def select_card():
         return
     st.session_state.card = load_card(card_id)
     st.session_state.new_card = False
+    st.session_state.pop("chat_error", None)
+    navigate("진료 카드")
 
 
 def open_editor(editor_id):
@@ -270,50 +320,54 @@ if saved_cards:
     )
 st.button("+ 새 카드 만들기", on_click=start_card, type="primary")
 card = None if st.session_state.get("new_card") else deepcopy(st.session_state.card)
-if card is None:
-    st.caption("새 카드는 별도로 보관됩니다. 기존 카드와 문서는 유지됩니다.")
-    title = st.text_input("카드 이름", placeholder="예: 오른쪽 손목 진료", key="new_card_title")
-    chat_tab, import_tab = st.tabs(["직접 상담하기", "기존 상담 가져오기"])
-    with chat_tab:
-        render_interview(title, persist)
-    with import_tab:
-        with st.expander("ChatGPT 공유 링크로 상담 가져오기"):
-            share_url = st.text_input("공유 링크", placeholder="https://chatgpt.com/share/…")
-            if st.button("대화 가져오기"):
+page = st.session_state.active_page
+if page == "상담":
+    if card is None:
+        st.subheader("진료 준비 상담")
+        st.session_state.setdefault("new_card_title_input", st.session_state.get("new_card_title", ""))
+        title = st.text_input("카드 이름 (선택)", placeholder="예: 오른쪽 손목 진료", key="new_card_title_input",
+                              on_change=sync_draft, args=("new_card_title_input", "new_card_title"))
+        render_interview(title, create_card)
+        imported = st.session_state.get("imported_share", False)
+        with st.expander("가져온 대화 확인·수정" if imported else "상담 원문 직접 붙여넣기",
+                         expanded=bool(st.session_state.get("conversation"))):
+            if imported:
+                st.caption("가져온 대화의 화자와 순서를 확인한 뒤 카드를 만들어 주세요.")
+            st.session_state.setdefault("conversation_input", st.session_state.get("conversation", ""))
+            conversation = st.text_area(
+                "상담 기록", key="conversation_input", height=230,
+                placeholder="환자: 지난주부터 손목이 아파요.",
+                help="발화가 바뀔 때마다 새 줄에서 환자: 또는 AI:로 시작해 주세요.",
+                on_change=sync_draft, args=("conversation_input", "conversation"),
+            )
+            if st.button("진료 준비 카드 만들기", type="primary", disabled=not conversation.strip()):
                 try:
-                    with st.spinner("공유 대화를 읽고 있습니다"):
-                        conversation = read_shared_chat(share_url)
-                except ValueError as error:
+                    with st.spinner("상담을 정리하고 있습니다"):
+                        memo, questions = analyze_conversation(conversation, live=True)
+                except Exception as error:
                     st.error(str(error))
                 else:
-                    st.session_state.conversation = conversation
-                    st.success("가져온 대화의 화자와 순서를 확인한 뒤 카드를 만들어 주세요.")
-        conversation = st.text_area(
-            "상담 기록", key="conversation", height=230,
-            placeholder="환자: 지난주부터 오른쪽 손목이 아파요.\nAI: 어떤 동작에서 더 아픈가요?\n환자: 손목을 돌릴 때 아파요.",
-            help="직접 붙여넣을 때는 발화가 바뀔 때마다 새 줄에서 환자: 또는 AI:로 시작해 주세요.",
-        )
-        if st.button("진료 준비 카드 만들기", type="primary"):
-            try:
-                with st.spinner("상담을 정리하고 있습니다"):
-                    memo, questions = analyze_conversation(conversation, live=True)
-            except Exception as error:
-                st.error(str(error))
-            else:
-                persist({
-                    "id": str(uuid4()), "title": title.strip() or "진료 카드 " + str(uuid4())[:8], "conversation": conversation,
-                    "memo": memo, "document": None,
-                    "questions": [
-                        {"id": str(uuid4()), "text": question, "evidence": None, "confirmed": False}
-                        for question in questions
-                    ],
-                })
-else:
-    st.subheader(card.get("title", "저장된 진료 카드"))
-    visit_tab, document_tab, followup_tab = st.tabs(["진료 카드", "진료 후 문서", "후속 대화"])
-    with followup_tab:
+                    create_card({
+                        "id": str(uuid4()), "title": title.strip() or "진료 준비 상담", "conversation": conversation,
+                        "memo": memo, "document": None,
+                        "questions": [
+                            {"id": str(uuid4()), "text": question, "evidence": None, "confirmed": False}
+                            for question in questions
+                        ],
+                    })
+    else:
+        st.caption("저장 문서로 질문 중" if card.get("document") else "진료 카드로 질문 중")
+        st.subheader(card.get("title", "저장된 진료 카드"))
+        if card.get("conversation"):
+            with st.expander("진료 준비 상담 원문"):
+                st.text(card["conversation"])
         render_followup(card, persist)
-    with visit_tab:
+elif card is None:
+    st.info("상담에서 진료 카드를 먼저 만들어 주세요.")
+    st.button("상담으로 가기", on_click=navigate, args=("상담",))
+elif page == "진료 카드":
+    st.subheader(card.get("title", "저장된 진료 카드"))
+    with st.container():
         st.markdown('<span class="title-edit-marker"></span>', unsafe_allow_html=True)
         if editor_button("카드 이름 수정", "title_" + card["id"]):
             with st.form("title_" + card["id"]):
@@ -371,7 +425,9 @@ else:
             with st.expander(f"확인 완료 질문 ({len(resolved)})"):
                 for question in resolved:
                     render_question(card, question, completed_group=True)
-    with document_tab:
+elif page == "문서":
+    st.caption(card.get("title", "저장된 진료 카드"))
+    with st.container():
         st.subheader("문서 올리기")
         upload_column, read_column = st.columns([3, 2])
         with upload_column:
@@ -379,19 +435,23 @@ else:
                 "사진 올리기", type=["png", "jpg", "jpeg"], key="upload_" + card["id"]
             )
         draft_key = "document_draft_" + card["id"]
+        widget_key = "document_input_" + card["id"]
         with read_column:
             read_clicked = st.button("글자 읽기", disabled=upload is None)
             if read_clicked and upload is not None:
                 try:
                     with st.spinner("사진에서 글자를 읽고 있습니다"):
                         st.session_state[draft_key] = read_image(upload.getvalue())
+                        st.session_state[widget_key] = st.session_state[draft_key]
                 except Exception as error:
                     st.error(f"OCR 처리 실패 · {error}")
         with st.expander("OCR 원문 확인·수정", expanded=read_clicked or not card.get("document")):
             if upload is not None:
                 st.image(upload.getvalue(), caption="OCR 결과와 원본을 대조해 주세요.")
+            st.session_state.setdefault(widget_key, st.session_state.get(draft_key, card.get("document") or ""))
             document = st.text_area(
-                "문서 내용 확인 및 수정", key=draft_key, value=card.get("document") or "", height=180
+                "문서 내용 확인 및 수정", key=widget_key, height=180,
+                on_change=sync_draft, args=(widget_key, draft_key),
             )
             if st.button("이 문서로 질문 분석 및 저장", type="primary"):
                 try:
@@ -411,9 +471,10 @@ else:
                         )
                     persist(card)
         if card["document"]:
+            st.button("이 문서로 질문하기", type="primary", on_click=navigate, args=("상담",))
             with st.expander("저장된 문서 원문"):
                 st.text(card["document"])
-            if st.button("문서 설명과 후속 질문 추천"):
+            if st.button("쉬운 설명과 다음 진료 질문 만들기"):
                 try:
                     with st.spinner("진단명과 소견을 확인하고 질문을 준비합니다"):
                         guidance = suggest_document_questions(card["document"], card["questions"])
@@ -424,40 +485,12 @@ else:
                     persist(card)
             guidance = card.get("guidance")
             if guidance:
-                st.subheader("문서에 기록된 내용")
-                for index, finding in enumerate(guidance["findings"]):
-                    if index:
-                        st.markdown('<hr class="document-row-divider">', unsafe_allow_html=True)
-                    content, source = st.columns([3, 2])
-                    with content:
-                        st.write(finding["explanation"])
-                    with source:
-                        with st.expander("근거 원문 보기"):
-                            st.text(finding["evidence"])
-                st.divider()
-                st.subheader("의료진에게 확인할 질문 후보")
-                st.caption("필요한 질문을 선택해 목록에 추가하세요.")
-                if not guidance["suggestions"]:
-                    st.info("추가로 추천할 질문을 찾지 못했습니다.")
-                for index, suggestion in enumerate(guidance["suggestions"]):
-                    if index:
-                        st.markdown('<hr class="document-row-divider">', unsafe_allow_html=True)
-                    content, action = st.columns([3, 2])
-                    with content:
-                        st.write(suggestion["text"])
-                        st.caption(suggestion["reason"])
-                        with st.expander("관련 문서 원문"):
-                            st.text(suggestion["evidence"])
-                    with action:
-                        added = any(q["text"] == suggestion["text"] for q in card["questions"])
-                        if st.button(
-                            "추가됨" if added else "+ 질문에 추가",
-                            key=f"suggestion_{card['id']}_{index}",
-                            disabled=added,
-                        ):
-                            card["questions"].append({
-                                "id": str(uuid4()), "text": suggestion["text"],
-                                "evidence": None, "confirmed": False,
-                                "suggestion_source": suggestion["evidence"],
-                            })
-                            persist(card)
+                render_document_guidance(card, guidance)
+
+with st.container():
+    st.markdown('<span class="bottom-nav-marker"></span>', unsafe_allow_html=True)
+    pages = ("상담", "진료 카드", "문서")
+    for name, column in zip(pages, st.columns(len(pages))):
+        with column:
+            st.button(name, key="nav_" + name, use_container_width=True, on_click=navigate, args=(name,),
+                      type="primary" if name == page else "secondary")

@@ -3,6 +3,7 @@ from uuid import uuid4
 import streamlit as st
 from analysis_backend import analyze_conversation
 from chat_backend import interview, followup, transcript
+from shared_chat import read_shared_chat
 from storage import save_card
 
 
@@ -10,7 +11,7 @@ def render_interview(title, persist):
     messages = st.session_state.setdefault("interview_messages", [])
     st.caption("진료 때 전달할 증상과 궁금한 점을 정리하는 상담입니다. 진단이나 처방을 제공하지 않습니다.")
     if not messages:
-        st.info("어떤 불편함 때문에 진료를 준비하고 계신가요? 언제부터 어디가 불편한지 편하게 말씀해 주세요.")
+        st.info("어떤 불편함 때문에 진료를 준비하고 계신가요? 증상을 말씀하시거나 ChatGPT 공유 링크를 붙여넣어 주세요.")
     for message in messages:
         with st.chat_message(message["role"]):
             st.write(message["content"])
@@ -18,9 +19,21 @@ def render_interview(title, persist):
         st.error(error)
     pending = bool(messages and messages[-1]["role"] == "user")
     with st.form("interview_input", clear_on_submit=True):
-        text = st.text_area("증상이나 궁금한 점", max_chars=2000, height=100)
+        text = st.text_area("증상이나 궁금한 점", placeholder="증상을 입력하거나 https://chatgpt.com/share/… 링크 붙여넣기",
+                            max_chars=2000, height=100)
         send = st.form_submit_button("상담 보내기", disabled=pending)
     retry = st.button("상담 답변 다시 받기") if pending else False
+    if send and text.strip().lower().startswith(("https://chatgpt.com/share", "http://chatgpt.com/share")):
+        try:
+            with st.spinner("공유 대화를 읽고 있습니다"):
+                st.session_state.conversation = read_shared_chat(text)
+        except ValueError as error:
+            st.error(str(error))
+        else:
+            st.session_state.imported_share = True
+            st.session_state.pop("conversation_input", None)
+            st.rerun()
+        return
     if send and text.strip():
         messages.append({"role": "user", "content": text.strip()})
     if (send and text.strip()) or retry:

@@ -77,6 +77,9 @@ class ChatTests(unittest.TestCase):
                 next(b for b in app.button if b.label == "이 상담으로 진료 카드 만들기").click().run()
             self.assertFalse(app.exception)
             new_id = app.session_state.card["id"]
+            self.assertEqual(app.session_state.active_page, "진료 카드")
+            app = AppTest.from_file("app.py").run()
+            self.assertEqual(app.session_state.card["id"], new_id)
             next(t for t in app.text_area if t.label == "기록에 대해 궁금한 점").set_value("며칠 쉬어야 하나요?")
             with patch("chat_ui.followup", side_effect=ValueError("offline")):
                 next(b for b in app.button if b.label == "질문 보내기").click().run()
@@ -94,6 +97,42 @@ class ChatTests(unittest.TestCase):
             self.assertFalse(app.session_state.card.get("followup_messages"))
             app.selectbox[0].select(new_id).run()
             self.assertEqual(len(app.session_state.card["followup_messages"]), 2)
+
+    def test_shared_link_from_chat_creates_card_and_document_returns_to_chat(self):
+        from streamlit.testing.v1 import AppTest
+
+        link = "https://chatgpt.com/share/example"
+        conversation = "환자: 손목이 아파요."
+        with tempfile.TemporaryDirectory() as directory, patch.object(storage, "DB_PATH", Path(directory) / "cards.db"):
+            app = AppTest.from_file("app.py").run()
+            self.assertEqual(app.session_state.active_page, "상담")
+            self.assertEqual([b.label for b in app.button if str(b.key).startswith("nav_")],
+                             ["상담", "진료 카드", "문서"])
+            next(t for t in app.text_area if t.label == "증상이나 궁금한 점").set_value(link)
+            with patch("chat_ui.read_shared_chat", return_value=conversation) as read, patch("chat_ui.interview") as interview:
+                next(b for b in app.button if b.label == "상담 보내기").click().run()
+            read.assert_called_once_with(link)
+            interview.assert_not_called()
+            self.assertEqual(app.text_area(key="conversation_input").value, conversation)
+            with patch("analysis_backend.analyze_conversation", return_value=("손목 통증", [])) as analyze:
+                next(b for b in app.button if b.label == "진료 준비 카드 만들기").click().run()
+            analyze.assert_called_once_with(conversation, live=True)
+            self.assertEqual(app.session_state.active_page, "진료 카드")
+            card_id = app.session_state.card["id"]
+            app = AppTest.from_file("app.py").run()
+            app.button(key="nav_문서").click().run()
+            app.text_area(key="document_input_" + card_id).set_value("2주 후 재진.").run()
+            app.button(key="nav_상담").click().run()
+            app.button(key="nav_문서").click().run()
+            self.assertEqual(app.text_area(key="document_input_" + card_id).value, "2주 후 재진.")
+            with patch("analysis_backend.match_document", return_value={}):
+                next(b for b in app.button if b.label == "이 문서로 질문 분석 및 저장").click().run()
+            next(b for b in app.button if b.label == "이 문서로 질문하기").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.session_state.active_page, "상담")
+            self.assertEqual(app.session_state.card["id"], card_id)
+            self.assertEqual(storage.load_card(card_id)["document"], "2주 후 재진.")
+            self.assertTrue(any(t.label == "기록에 대해 궁금한 점" for t in app.text_area))
 
     def test_followup_shows_inline_evidence_and_save_action_in_abstention(self):
         from streamlit.testing.v1 import AppTest

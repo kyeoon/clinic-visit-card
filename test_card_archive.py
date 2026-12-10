@@ -38,6 +38,8 @@ class ArchiveTests(unittest.TestCase):
                 storage.save_card({'id':name, 'title':name, 'conversation':name, 'memo':name, 'document':None, 'questions':[{'id':'q'+name,'text':name,'evidence':None,'confirmed':False}]})
             app = AppTest.from_file('app.py').run()
             self.assertFalse(app.exception)
+            self.assertEqual(app.session_state.active_page, '상담')
+            app.button(key='nav_진료 카드').click().run()
             next(b for b in app.button if b.label=='확인 완료로 표시').click().run()
             app.text_area(key='answer_note_qb').set_value('진료 답변')
             next(b for b in app.button if b.label=='확인 완료').click().run()
@@ -55,7 +57,7 @@ class ArchiveTests(unittest.TestCase):
             self.assertEqual(app.session_state.card['id'], 'a')
             self.assertFalse(app.session_state.new_card)
             next(b for b in app.button if b.label=='+ 새 카드 만들기').click().run()
-            app.text_area(key='conversation').set_value('환자: 손목이 아파요.')
+            app.text_area(key='conversation_input').set_value('환자: 손목이 아파요.')
             with patch('analysis_backend.analyze_conversation', return_value=('손목 통증', [])) as analyze:
                 next(b for b in app.button if b.label=='진료 준비 카드 만들기').click().run()
             analyze.assert_called_once_with('환자: 손목이 아파요.', live=True)
