@@ -42,6 +42,9 @@ class InterviewState(BaseModel):
 
 
 def interview_state(messages):
+    previous = next((m["interview_memory"] for m in reversed(messages[:-1])
+                     if "interview_memory" in m), None)
+    clean_messages = [{"role": m["role"], "content": m["content"]} for m in messages]
     state = infer(
         "상담 진행 상태를 추출하세요. 스키마의 일곱 고정 필드를 모두 채우세요. "
         "한 항목에 여러 정보가 있으면 patient_quote에 대표 원문 하나를 기록하세요. "
@@ -52,7 +55,9 @@ def interview_state(messages):
         "찌르는 느낌은 양상이며 정확한 위치가 아닙니다. 배만 언급했다면 부위는 불명확입니다. "
         "asked_count는 AI가 해당 항목을 질문한 횟수이며, 표현이 달라도 합산하세요. "
         "사용자 답변이 질문과 다른 항목이라면 실제 답한 항목에 기록하세요.",
-        {"messages": messages}, InterviewState, max_input_chars=16000,
+        {"messages": clean_messages, "previous_state": previous,
+         "update_rule": "기존 확인 정보는 유지하고 최신 환자 발화가 명시적으로 정정한 항목만 갱신하세요. 밤과 낮의 차이는 악화·완화 요인입니다."},
+        InterviewState, max_input_chars=22000,
     )
     patient_texts = [m["content"] for m in messages if m["role"] == "user"]
     for item in state.items:
@@ -61,6 +66,34 @@ def interview_state(messages):
         )):
             raise ModelAnswerError("상담 상태의 환자 원문을 확인하지 못했습니다. 답변을 다시 받아 주세요.")
     return state
+
+
+def remember_interview(state, messages):
+    """Keep supported facts across turns; only a new patient quote can replace them."""
+    previous = next((m["interview_memory"] for m in reversed(messages[:-1])
+                     if "interview_memory" in m), None)
+    if previous:
+        old = InterviewState.model_validate(previous)
+        latest = messages[-1]["content"]
+        for name in InterviewState.model_fields:
+            before, current = getattr(old, name), getattr(state, name)
+            if before.status in ("확인됨", "모름") and (
+                current.status == "미확인" or not current.patient_quote or
+                resolve_ocr_quote(latest, current.patient_quote) is None
+            ):
+                current = before.model_copy(deep=True)
+                setattr(state, name, current)
+            current.asked_count = max(before.asked_count, current.asked_count)
+    return state
+
+
+def save_interview_memory(state, messages, topic=""):
+    if not messages or messages[-1]["role"] != "user":
+        return
+    memory = state.model_dump(by_alias=True)
+    if topic in memory:
+        memory[topic]["asked_count"] += 1
+    messages[-1]["interview_memory"] = memory
 
 
 def interview_handoff():
@@ -128,13 +161,16 @@ def interview_questions(text):
 
 
 def interview(messages):
-    state = interview_state(messages)
+    state = remember_interview(interview_state(messages), messages)
     allowed = [item.topic for item in state.items
                if item.status in ("불명확", "미확인") and item.asked_count < 2]
     prompt = (
         "진료 때 전달할 정보를 정리하는 면담자입니다. 진단 추측, 치료 제안, 예상 회복 기간은 제시하지 마세요. "
         "시작 시점, 정확한 부위, 양상, 강도, 악화·완화 요인, 동반 증상, 일상에 주는 영향 중 "
         "환자가 아직 말하지 않은 중요한 정보 한 가지만 짧게 물으세요. "
+        "항목 이름을 읽듯 묻지 마세요. '양상', '강도', '악화·완화 요인', '동반 증상'이라는 전문 표현은 쓰지 마세요. "
+        "'어떤 느낌으로 아픈가요?', '얼마나 아픈가요?', '언제 더 아프거나 덜 아픈가요?'처럼 쉬운 말로 물으세요. "
+        "직전 답변을 짧게 받아주되 이미 말한 내용을 확인 질문으로 되묻지 마세요. "
         "환자의 '아니요', '안 해봤어요', '모르겠어요'도 답입니다. 같은 내용을 다른 말로 반복하지 마세요. "
         "state에 확인됨 또는 모름인 항목은 다시 묻지 마세요. allowed_topics 중 한 항목을 골라 topic에 쓰세요. "
         "이미 한 번 물었으나 불명확하면 이해하기 쉬운 선택지를 제시해 한 번만 확인하세요. "
@@ -151,10 +187,13 @@ def interview(messages):
         for message in messages if message["role"] == "assistant"
         for question in interview_questions(message["content"])
     }
-    data = {"messages": messages, "state": state.model_dump(by_alias=True), "allowed_topics": allowed}
+    clean_messages = [{"role": m["role"], "content": m["content"]} for m in messages]
+    data = {"messages": clean_messages, "state": state.model_dump(by_alias=True), "allowed_topics": allowed}
     for attempt in range(2):
         result = infer(prompt, data, InterviewReply, max_input_chars=16000)
-        if result.topic and result.topic not in allowed:
+        if any(term in result.message for term in ("양상", "강도", "악화", "완화", "동반 증상")):
+            issues = ["전문 항목명이 아닌 일상적인 쉬운 표현으로 질문하세요."]
+        elif result.topic and result.topic not in allowed:
             issues = ["이미 확인했거나 모른다고 답했거나 두 번 질문한 항목입니다. 다른 항목을 선택하세요."]
         elif interview_questions(result.message) and not result.topic:
             issues = ["질문에 해당하는 allowed_topics 항목을 지정하세요."]
@@ -171,11 +210,15 @@ def interview(messages):
                 {**data, "reply": result.model_dump()}, CardReview, max_input_chars=22000,
             )
             if review.valid and not review.issues:
+                save_interview_memory(state, messages, result.topic)
                 return result.message
             issues = review.issues or ["초안이 면담 검토를 통과하지 못했습니다."]
         if attempt == 0:
             data = {**data, "rejected_reply": result.message, "issues": issues}
-    return interview_next_question(state, messages)
+    answer = interview_next_question(state, messages)
+    topic = next((topic for topic, questions in FOLLOWUP_QUESTIONS.items() if answer in questions), "")
+    save_interview_memory(state, messages, topic)
+    return answer
 
 
 def sources_for(card):

@@ -9,9 +9,42 @@ from analysis_backend import CardReview, ModelAnswerError, conversation_turns, i
 from chat_backend import Citation, FollowupReply, InterviewReply, followup, interview, sources_for, transcript
 from chat_backend import InterviewState, InterviewItem, interview_state
 from chat_backend import interview_next_question, FOLLOWUP_QUESTIONS
+from chat_backend import remember_interview, save_interview_memory
 
 
 class ChatTests(unittest.TestCase):
+    def test_conversation_memory_survives_extraction_omissions_and_correction(self):
+        messages = [{"role": "user", "content": "어젯밤부터 배가 아파서 잠을 못자"}]
+        state = self.state(**{"시작 시점": {"status": "확인됨", "patient_quote": "어젯밤부터"},
+                            "일상 영향": {"status": "확인됨", "patient_quote": "잠을 못자"}})
+        save_interview_memory(state, messages, "양상")
+        for answer in ["누가 막 배를 찌르는 것 같아", "밤에는 많이 아프고 낮에는 좀 괜찮아", "모르겠어", "없어"]:
+            messages.extend([{"role": "assistant", "content": "다른 불편함이 있나요?"},
+                             {"role": "user", "content": answer}])
+            state = remember_interview(self.state(), messages)
+            self.assertEqual(state.onset.patient_quote, "어젯밤부터")
+            self.assertEqual(state.impact.patient_quote, "잠을 못자")
+            self.assertEqual(state.quality.asked_count, 1)
+            save_interview_memory(state, messages)
+        messages.extend([{"role": "assistant", "content": "기록했습니다."},
+                         {"role": "user", "content": "아니 어제 말고 사흘 전부터야"}])
+        corrected = remember_interview(self.state(**{
+            "시작 시점": {"status": "확인됨", "patient_quote": "사흘 전부터"}}), messages)
+        self.assertEqual(corrected.onset.patient_quote, "사흘 전부터")
+
+    def test_jargon_and_reasking_remembered_onset_are_replaced(self):
+        messages = [{"role": "user", "content": "어젯밤부터 배가 아파서 잠을 못자"}]
+        save_interview_memory(self.state(**{"시작 시점": {
+            "status": "확인됨", "patient_quote": "어젯밤부터"}}), messages)
+        messages.extend([{"role": "assistant", "content": "어떤 느낌인가요?"},
+                         {"role": "user", "content": "찌르는 것 같아"}])
+        with patch("chat_backend.infer", side_effect=[self.state(),
+            InterviewReply(message="어젯밤부터 시작했나요?", topic="시작 시점"),
+            InterviewReply(message="양상은 어떤가요?", topic="양상")]):
+            answer = interview(messages)
+        self.assertEqual(answer, FOLLOWUP_QUESTIONS["부위"][0])
+        self.assertEqual(messages[-1]["interview_memory"]["시작 시점"]["status"], "확인됨")
+
     def state(self, **overrides):
         return InterviewState.model_validate({topic: {
             "status": "미확인", "patient_quote": "", "asked_count": 0, **overrides.get(topic, {})}
