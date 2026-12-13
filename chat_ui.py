@@ -6,10 +6,40 @@ from analysis_backend import analyze_conversation, ModelAnswerError
 from chat_backend import interview, followup, transcript
 from shared_chat import read_shared_chat
 from storage import save_card
+from drafts_ui import checkpoint_draft
+
+
+def pending_controls(messages, key, save):
+    """Edit only the unanswered turn, discarding cached interpretation of that turn."""
+    editing_key = "pending_edit_" + key
+    if st.button("마지막 입력 수정", key="edit_pending_" + key):
+        st.session_state[editing_key] = True
+        st.session_state["pending_text_" + key] = messages[-1]["content"]
+    if st.button("마지막 입력 취소", key="cancel_pending_" + key):
+        messages.pop()
+        st.session_state.pop(editing_key, None)
+        st.session_state.pop("chat_error", None)
+        save()
+        st.rerun()
+    if st.session_state.get(editing_key):
+        with st.form("edit_pending_form_" + key):
+            edited = st.text_area("마지막 입력 내용", key="pending_text_" + key, max_chars=2000)
+            if st.form_submit_button("수정 내용 저장"):
+                if not edited.strip():
+                    st.error("내용을 입력하거나 마지막 입력을 취소해 주세요.")
+                else:
+                    messages[-1] = {"role": "user", "content": edited.strip()}
+                    st.session_state.pop(editing_key, None)
+                    st.session_state.pop("chat_error", None)
+                    save()
+                    st.rerun()
 
 
 def render_interview(title, persist):
+    if st.session_state.pop("clear_interview_text", False):
+        st.session_state.interview_text = ""
     messages = st.session_state.setdefault("interview_messages", [])
+    checkpoint_draft()
     st.caption("진료 때 전달할 증상과 궁금한 점을 정리하는 상담입니다. 진단이나 처방을 제공하지 않습니다.")
     if not messages:
         st.info("어떤 불편함 때문에 진료를 준비하고 계신가요? 증상을 말씀하시거나 ChatGPT 공유 링크를 붙여넣어 주세요.")
@@ -19,11 +49,12 @@ def render_interview(title, persist):
     if error := st.session_state.pop("chat_error", None):
         st.error(error)
     pending = bool(messages and messages[-1]["role"] == "user")
-    with st.form("interview_input", clear_on_submit=True):
-        text = st.text_area("증상이나 궁금한 점", placeholder="증상을 입력하거나 https://chatgpt.com/share/… 링크 붙여넣기",
-                            max_chars=2000, height=100)
-        send = st.form_submit_button("상담 보내기", disabled=pending)
+    text = st.text_area("증상이나 궁금한 점", placeholder="증상을 입력하거나 https://chatgpt.com/share/… 링크 붙여넣기",
+                        max_chars=2000, height=100, key="interview_text", on_change=checkpoint_draft, disabled=pending)
+    send = st.button("상담 보내기", disabled=pending)
     retry = st.button("상담 답변 다시 받기") if pending else False
+    if pending:
+        pending_controls(messages, "interview", checkpoint_draft)
     if send and text.strip().lower().startswith(("https://chatgpt.com/share", "http://chatgpt.com/share")):
         try:
             with st.spinner("공유 대화를 읽고 있습니다"):
@@ -33,10 +64,14 @@ def render_interview(title, persist):
         else:
             st.session_state.imported_share = True
             st.session_state.pop("conversation_input", None)
+            st.session_state.clear_interview_text = True
+            checkpoint_draft()
             st.rerun()
         return
     if send and text.strip():
         messages.append({"role": "user", "content": text.strip()})
+        st.session_state.clear_interview_text = True
+        checkpoint_draft()
     if (send and text.strip()) or retry:
         try:
             with st.spinner("다음으로 확인할 내용을 정리합니다"):
@@ -48,6 +83,7 @@ def render_interview(title, persist):
             st.rerun()
         else:
             messages.append({"role": "assistant", "content": answer})
+            checkpoint_draft()
             st.rerun()
     if messages and st.button("이 상담으로 진료 카드 만들기", type="primary"):
         conversation = transcript(messages)
@@ -60,7 +96,7 @@ def render_interview(title, persist):
             persist({"id": str(uuid4()), "title": title.strip() or "진료 준비 상담", "conversation": conversation,
                      "memo": memo, "document": None, "interview_messages": list(messages),
                      "questions": [{"id": str(uuid4()), "text": q, "evidence": None, "confirmed": False} for q in questions]})
-    st.caption("작성 중인 상담은 현재 브라우저 세션에만 유지됩니다. 카드로 만들면 보관함에 저장됩니다.")
+    st.caption("상담은 임시 저장됩니다. 입력 중인 글은 입력창 밖을 누르면 저장됩니다. 새로고침 후 ‘작성 중인 상담 이어서 하기’에서 복원할 수 있습니다.")
 
 
 def add_followup_question(card, question, index, persist):
@@ -107,6 +143,11 @@ def render_followup(card, persist):
         text = st.text_area("기록에 대해 궁금한 점", max_chars=2000, height=100)
         send = st.form_submit_button("질문 보내기", disabled=pending)
     retry = st.button("후속 답변 다시 받기", key="retry_" + card["id"]) if pending else False
+    if pending:
+        def save_pending():
+            save_card(card)
+            st.session_state.card = card
+        pending_controls(messages, "followup_" + card["id"], save_pending)
     if send and text.strip():
         messages.append({"role": "user", "content": text.strip()})
     if (send and text.strip()) or retry:

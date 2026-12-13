@@ -13,6 +13,7 @@ def connect():
     with connection:
         connection.execute("CREATE TABLE IF NOT EXISTS card_archive (id TEXT PRIMARY KEY, payload TEXT NOT NULL, updated_at TEXT NOT NULL)")
         connection.execute("CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY)")
+        connection.execute("CREATE TABLE IF NOT EXISTS interview_drafts (id TEXT PRIMARY KEY, payload TEXT NOT NULL, updated_at TEXT NOT NULL)")
         if not connection.execute("SELECT 1 FROM migrations WHERE name='archive'").fetchone():
             legacy = connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cards'").fetchone()
             if legacy:
@@ -51,3 +52,42 @@ def save_card(card):
             connection.execute("INSERT INTO card_archive VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload, updated_at=excluded.updated_at", (card["id"], json.dumps(card, ensure_ascii=False)))
     finally:
         connection.close()
+
+
+def save_draft(draft):
+    connection = connect()
+    try:
+        with connection:
+            connection.execute("INSERT INTO interview_drafts VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload, updated_at=excluded.updated_at",
+                               (draft["id"], json.dumps(draft, ensure_ascii=False)))
+    finally:
+        connection.close()
+
+
+def list_drafts():
+    connection = connect()
+    try:
+        return [json.loads(row[0]) for row in connection.execute("SELECT payload FROM interview_drafts ORDER BY updated_at DESC, rowid DESC")]
+    finally:
+        connection.close()
+
+
+def delete_draft(draft_id):
+    connection = connect()
+    try:
+        with connection:
+            connection.execute("DELETE FROM interview_drafts WHERE id=?", (draft_id,))
+    finally:
+        connection.close()
+
+
+def store_document(card, document):
+    """Persist source text without inference; invalidate only derived document data."""
+    if not document.strip():
+        raise ValueError("저장할 문서 내용을 입력해 주세요.")
+    if document != card.get("document"):
+        card["document"] = document
+        card.pop("guidance", None)
+        for question in card["questions"]:
+            question.update(evidence=None, explanation=None, confirmed=False)
+    save_card(card)

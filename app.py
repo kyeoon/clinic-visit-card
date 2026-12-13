@@ -7,7 +7,8 @@ import streamlit as st
 
 from analysis_backend import analyze_conversation, has_memo_instruction_echo, match_document, memo_lines
 from ocr_backend import read_image
-from storage import load_card, save_card, list_cards
+from storage import load_card, save_card, list_cards, list_drafts, delete_draft, store_document
+from drafts_ui import checkpoint_draft, resume_draft
 from card_export import export_html
 from chat_ui import render_interview, render_followup
 from analysis_backend import suggest_document_questions
@@ -167,12 +168,20 @@ def navigate(page):
 
 
 def create_card(card):
+    # Save first so a failed write never destroys the recoverable draft.
+    save_card(card)
+    if draft_id := st.session_state.get("interview_draft_id"):
+        delete_draft(draft_id)
+    st.session_state.pop("interview_draft_id", None)
+    st.session_state.interview_messages = []
     navigate("진료 카드")
     persist(card)
 
 
 def sync_draft(widget_key, draft_key):
     st.session_state[draft_key] = st.session_state[widget_key]
+    if draft_key in ("conversation", "new_card_title"):
+        checkpoint_draft()
 
 
 def render_document_questions(card, indexed_suggestions):
@@ -221,6 +230,11 @@ def render_document_guidance(card, guidance):
 
 
 def start_card(conversation=""):
+    if st.session_state.get("new_card") or st.session_state.get("interview_messages"):
+        checkpoint_draft()
+    st.session_state.interview_draft_id = str(uuid4())
+    for key in ("interview_text", "clear_interview_text", "pending_edit_interview"):
+        st.session_state.pop(key, None)
     st.session_state.card_picker = None
     st.session_state.new_card = True
     st.session_state.conversation = conversation
@@ -230,6 +244,7 @@ def start_card(conversation=""):
     st.session_state.pop("new_card_title", None)
     st.session_state.pop("chat_error", None)
     st.session_state.interview_messages = []
+    checkpoint_draft()
     navigate("상담")
 
 
@@ -319,6 +334,13 @@ if saved_cards:
         key="card_picker", on_change=select_card,
     )
 st.button("+ 새 카드 만들기", on_click=start_card, type="primary")
+drafts = list_drafts()
+if drafts:
+    with st.expander("작성 중인 상담 이어서 하기"):
+        st.caption("이 앱의 저장 공간에 보관된 초안입니다.")
+        for draft in drafts:
+            label = draft["title"] or (draft["messages"][0]["content"][:30] if draft["messages"] else "작성 중인 상담")
+            st.button(label + " · 이어서 작성", key="resume_" + draft["id"], on_click=resume_draft, args=(draft,))
 card = None if st.session_state.get("new_card") else deepcopy(st.session_state.card)
 page = st.session_state.active_page
 if page == "상담":
@@ -427,6 +449,8 @@ elif page == "진료 카드":
                     render_question(card, question, completed_group=True)
 elif page == "문서":
     st.caption(card.get("title", "저장된 진료 카드"))
+    if st.session_state.pop("document_saved", False):
+        st.success("문서 원문을 저장했습니다.")
     with st.container():
         st.subheader("문서 올리기")
         upload_column, read_column = st.columns([3, 2])
@@ -453,15 +477,25 @@ elif page == "문서":
                 "문서 내용 확인 및 수정", key=widget_key, height=180,
                 on_change=sync_draft, args=(widget_key, draft_key),
             )
-            if st.button("이 문서로 질문 분석 및 저장", type="primary"):
+            if st.button("원문 저장", type="primary"):
+                try:
+                    store_document(card, document)
+                except ValueError as error:
+                    st.error(str(error))
+                else:
+                    st.session_state.document_saved = True
+                    persist(card)
+            st.caption("원문 저장은 AI 연결 없이 가능합니다. 저장한 원문으로 질문 근거를 분석할 수 있습니다.")
+            unsaved = document != (card.get("document") or "")
+            if unsaved:
+                st.caption("수정한 내용을 분석하려면 먼저 원문을 저장해 주세요.")
+            if st.button("저장된 문서로 질문 분석", disabled=not card.get("document") or unsaved):
                 try:
                     with st.spinner("질문의 근거를 확인하고 있습니다"):
-                        answers = match_document(document, card["questions"])
+                        answers = match_document(card["document"], card["questions"])
                 except Exception as error:
                     st.error(f"문서 분석 실패 · {error}")
                 else:
-                    card["document"] = document
-                    card.pop("guidance", None)
                     for question in card["questions"]:
                         answer = answers.get(question["id"])
                         question.update(

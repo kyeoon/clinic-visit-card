@@ -132,7 +132,8 @@ class ChatTests(unittest.TestCase):
             app.button(key="nav_문서").click().run()
             self.assertEqual(app.text_area(key="document_input_" + card_id).value, "2주 후 재진.")
             with patch("analysis_backend.match_document", return_value={}):
-                next(b for b in app.button if b.label == "이 문서로 질문 분석 및 저장").click().run()
+                next(b for b in app.button if b.label == "원문 저장").click().run()
+                next(b for b in app.button if b.label == "저장된 문서로 질문 분석").click().run()
             next(b for b in app.button if b.label == "이 문서로 질문하기").click().run()
             self.assertFalse(app.exception)
             self.assertEqual(app.session_state.active_page, "상담")
