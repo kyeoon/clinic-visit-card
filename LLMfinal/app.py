@@ -27,8 +27,9 @@ st.markdown(
         font-family: "Malgun Gothic", "맑은 고딕", "Apple SD Gothic Neo",
             "Noto Sans KR", system-ui, sans-serif;
     }
+    [data-testid="stMain"] { --card-width: 720px; }
     .stMainBlockContainer, section[data-testid="stMain"] .block-container {
-        max-width: 720px;
+        max-width: var(--card-width, 720px);
         padding-inline: clamp(1rem, 4vw, 2rem);
         padding-top: 3rem;
         padding-bottom: 5rem;
@@ -110,7 +111,7 @@ st.markdown(
         bottom: 0;
         left: 50%;
         transform: translateX(-50%);
-        width: min(100%, 720px);
+        width: min(100%, var(--card-width, 720px));
         z-index: 20;
         background: #FCFBF8;
         border-top: 1px solid #DFEEE5;
@@ -131,6 +132,28 @@ st.markdown(
         background: transparent;
         border-color: transparent;
         color: #326653;
+    }
+    /* Scale the original 640px desktop layout once, including its fixed navigation. */
+    @media (min-width: 768px) {
+        [data-testid="stMain"] { --card-width: 640px; }
+        .stMainBlockContainer, section[data-testid="stMain"] .block-container {
+            zoom: .7;
+            min-height: calc(100vh / .7);
+            padding: 4.75rem 1.75rem 7rem;
+        }
+        [data-testid="stMain"] h1.service-brand { font-size: 2rem; }
+        [data-testid="stMain"] :is(h2, h3) { font-size: 1.65rem; }
+        [data-testid="stMain"] [data-testid="stMarkdownContainer"] :is(p, li) {
+            font-size: 1.28rem;
+            line-height: 1.75;
+        }
+        [data-testid="stMain"] [data-testid="stMarkdownContainer"] p.question-text {
+            font-size: 1.5rem;
+            line-height: 1.5;
+        }
+        [data-testid="stMain"] :is(button, label, summary) p { font-size: 1.12rem !important; }
+        [data-testid="stMain"] :is(input, textarea, [role="combobox"]) { font-size: 1.12rem; }
+        [data-testid="stMain"] [data-testid="stCaptionContainer"] p { font-size: 1rem; }
     }
     </style>
     """,
