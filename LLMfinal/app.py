@@ -1,4 +1,5 @@
 from uuid import uuid4
+from preview import render_preview, check_model
 from copy import deepcopy
 import re
 from html import escape
@@ -147,13 +148,23 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
+preview = st.radio("실행 모드", ["실제 AI 상담", "오프라인 체험"], horizontal=True, key="mode") == "오프라인 체험"
+if not preview:
+    with st.expander("AI 연결 확인"):
+        if st.button("Ollama 모델 확인"):
+            available, detail = check_model()
+            (st.success if available else st.warning)(detail)
 st.session_state.setdefault("active_editor", None)
 st.session_state.setdefault("active_page", "상담")
-if "card" not in st.session_state:
+if not preview and "card" not in st.session_state:
     st.session_state.card = load_card()
 
 
 def persist(card):
+    if preview:
+        st.session_state.preview_card = card
+        st.session_state.active_editor = None
+        st.rerun()
     save_card(card)
     st.session_state.card = card
     st.session_state.active_editor = None
@@ -163,7 +174,7 @@ def persist(card):
 
 
 def navigate(page):
-    st.session_state.active_page = page
+    st.session_state["preview_page" if preview else "active_page"] = page
     st.session_state.active_editor = None
 
 
@@ -321,29 +332,35 @@ def render_question(card, question, *, completed_group=False):
 
 
 
-if "pending_card_id" in st.session_state:
-    st.session_state.card_picker = st.session_state.pop("pending_card_id")
-saved_cards = list_cards()
-if saved_cards:
-    titles = {item["id"]: item.get("title") or "저장된 카드 " + item["id"][:8] for item in saved_cards}
-    if "card_picker" not in st.session_state:
-        st.session_state.card_picker = st.session_state.card["id"]
-    st.selectbox(
-        "보관한 카드", list(titles), index=None,
-        placeholder="열 카드 선택", format_func=titles.__getitem__,
-        key="card_picker", on_change=select_card,
-    )
-st.button("+ 새 카드 만들기", on_click=start_card, type="primary")
-drafts = list_drafts()
-if drafts:
-    with st.expander("작성 중인 상담 이어서 하기"):
-        st.caption("이 앱의 저장 공간에 보관된 초안입니다.")
-        for draft in drafts:
-            label = draft["title"] or (draft["messages"][0]["content"][:30] if draft["messages"] else "작성 중인 상담")
-            st.button(label + " · 이어서 작성", key="resume_" + draft["id"], on_click=resume_draft, args=(draft,))
-card = None if st.session_state.get("new_card") else deepcopy(st.session_state.card)
-page = st.session_state.active_page
-if page == "상담":
+if preview:
+    page = st.session_state.setdefault("preview_page", "상담")
+    card = render_preview(page, navigate, render_document_guidance, persist)
+else:
+    if "pending_card_id" in st.session_state:
+        st.session_state.card_picker = st.session_state.pop("pending_card_id")
+    saved_cards = list_cards()
+    if saved_cards:
+        titles = {item["id"]: item.get("title") or "저장된 카드 " + item["id"][:8] for item in saved_cards}
+        if "card_picker" not in st.session_state:
+            st.session_state.card_picker = st.session_state.card["id"]
+        st.selectbox(
+            "보관한 카드", list(titles), index=None,
+            placeholder="열 카드 선택", format_func=titles.__getitem__,
+            key="card_picker", on_change=select_card,
+        )
+    st.button("+ 새 카드 만들기", on_click=start_card, type="primary")
+    drafts = list_drafts()
+    if drafts:
+        with st.expander("작성 중인 상담 이어서 하기"):
+            st.caption("이 앱의 저장 공간에 보관된 초안입니다.")
+            for draft in drafts:
+                label = draft["title"] or (draft["messages"][0]["content"][:30] if draft["messages"] else "작성 중인 상담")
+                st.button(label + " · 이어서 작성", key="resume_" + draft["id"], on_click=resume_draft, args=(draft,))
+    card = None if st.session_state.get("new_card") else deepcopy(st.session_state.card)
+    page = st.session_state.active_page
+if preview and page != "진료 카드":
+    pass
+elif page == "상담":
     if card is None:
         st.subheader("진료 준비 상담")
         st.session_state.setdefault("new_card_title_input", st.session_state.get("new_card_title", ""))
