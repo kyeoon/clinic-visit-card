@@ -1,5 +1,7 @@
 # 진료실에 가져가는 한 장
 
+[웹에서 실행하기](https://clinic-visit-card-gxrykizwivvgnqfytwgrvf.streamlit.app/) · 가상 사례만 입력해 주세요.
+
 ## 빠른 실행
 
 Windows에서 Python 3.11 또는 3.12를 설치한 뒤 **run.bat**을 실행합니다. 처음에는 가상환경과 패키지를 설치하므로 인터넷 연결이 필요합니다. 실행 중에는 터미널을 열어 둡니다.
@@ -46,7 +48,9 @@ python -m venv .venv
 
 **설정 · 실행 환경 → 실제 AI 상담**에서 OpenRouter 키를 입력하고 **Ollama 연결 실패 시 OpenRouter 무료 모델 사용**을 선택합니다. 서버에 키가 설정돼 있으면 입력을 생략합니다. 상담과 문서 내용이 외부 제공업체로 전송되므로 가상 사례만 사용하세요. 무료 모델은 요청마다 달라질 수 있고 이용 한도가 있습니다.
 
-Streamlit Community Cloud에서는 `LLMfinal/cloud_app.py`를 실행 파일로 지정하고 **Advanced settings → Secrets**에 `OPENROUTER_API_KEY = "발급받은 키"`를 등록합니다. 키는 저장소에 올리지 않습니다. 배포판은 브라우저 세션별로 보관함을 분리하므로 새로고침 전에 필요한 카드를 내려받습니다. 기본 설치에서는 문서 원문을 텍스트로 입력합니다.
+Streamlit Community Cloud에서는 `LLMfinal/cloud_app.py`를 실행 파일로 지정하고 **Advanced settings → Secrets**에 `OPENROUTER_API_KEY = "발급받은 키"`를 등록합니다. 키는 저장소에 올리지 않습니다. 배포판은 브라우저 세션별로 보관함을 분리하므로 새로고침 전에 필요한 카드를 내려받습니다. 배포판에서는 저장소 루트의 `packages.txt`로 Tesseract와 한국어·영어 인식 데이터를 설치합니다.
+
+**배포판에서 사진 읽기** — 진료 카드를 만든 뒤 **문서 → 사진 올리기 → 글자 읽기**를 누릅니다. [샘플 안내문](samples/demo_notice.png)을 내려받아 테스트할 수 있습니다. 사진은 앱 서버에서 처리합니다. **OCR 원문 확인·수정**에서 숫자와 용어를 대조한 뒤 원문을 저장하고 분석하세요. 외부 AI 사용 시 확인한 문서 내용이 전송되므로 가상 자료만 사용하세요.
 
 ### Ollama와 Qwen3-8B
 
@@ -63,7 +67,7 @@ ollama list
 2. 상담으로 카드를 만든 뒤 샘플 문서 원문을 저장하고 AI 분석을 실행합니다.
 3. 문서로 질문하기에서 재진 시점을 묻고 답변과 원문 인용을 확인합니다.
 
-OCR까지 실행하려면 `requirements-ocr.txt`를 설치합니다. 텍스트를 붙여 넣으면 OCR 설치 없이 문서 분석을 재현할 수 있습니다. 자세한 설정은 [서버 안내](SERVER_TEST.md)를 참고하세요.
+로컬 `app.py`에서 PaddleOCR까지 실행하려면 `requirements-ocr.txt`를 설치합니다. 텍스트를 붙여 넣으면 OCR 설치 없이 문서 분석을 재현할 수 있습니다. 자세한 설정은 [서버 안내](SERVER_TEST.md)를 참고하세요.
 
 ## 로컬 자동 테스트
 
