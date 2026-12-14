@@ -11,7 +11,7 @@ import streamlit as st
 
 from analysis_backend import analyze_conversation, has_memo_instruction_echo, match_document, memo_lines
 from ocr_backend import read_image
-from storage import load_card, save_card, list_cards, list_drafts, delete_draft, store_document
+from storage import session_db, load_card, save_card, list_cards, list_drafts, delete_draft, store_document
 from drafts_ui import checkpoint_draft, resume_draft
 from card_export import export_html
 from chat_ui import render_interview, render_followup
@@ -499,7 +499,7 @@ elif page == "문서":
             if read_clicked and upload is not None:
                 try:
                     with st.spinner("사진에서 글자를 읽고 있습니다"):
-                        st.session_state[draft_key] = read_image(upload.getvalue())
+                        st.session_state[draft_key] = read_image(upload.getvalue(), cloud=session_db.get() is not None)
                         st.session_state[widget_key] = st.session_state[draft_key]
                 except Exception as error:
                     st.error(f"OCR 처리 실패 · {error}")
