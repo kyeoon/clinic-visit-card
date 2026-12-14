@@ -28,16 +28,18 @@ st.markdown(
             "Noto Sans KR", system-ui, sans-serif;
     }
     .stMainBlockContainer, section[data-testid="stMain"] .block-container {
-        max-width: 480px;
+        max-width: 720px;
+        padding-inline: clamp(1rem, 4vw, 2rem);
         padding-top: 3rem;
-        padding-bottom: 7rem;
+        padding-bottom: 5rem;
     }
     [data-testid="stMain"] h1.service-brand {
         display: flex;
         align-items: center;
         gap: .65rem;
         color: #172E2B;
-        font-size: clamp(1.55rem, 3.5vw, 2rem);
+        font-size: clamp(1.35rem, 3.5vw, 1.65rem);
+        padding-block: .3rem;
         line-height: 1.35;
         font-weight: 750;
         letter-spacing: -.035em;
@@ -45,22 +47,22 @@ st.markdown(
     .service-brand strong { color: #12665C; }
     .service-brand svg {
         flex: 0 0 auto;
-        width: 2.2rem;
-        height: 2.2rem;
+        width: 1.9rem;
+        height: 1.9rem;
         padding: .45rem;
         border-radius: .65rem;
         background: #E2F2EB;
         color: #12665C;
     }
     [data-testid="stMain"] h2,
-    [data-testid="stMain"] h3 { font-size: clamp(1.35rem, 3vw, 1.65rem); line-height: 1.4; }
+    [data-testid="stMain"] h3 { font-size: clamp(1.2rem, 3vw, 1.35rem); line-height: 1.35; padding-block: .45rem .2rem; }
     [data-testid="stMain"] [data-testid="stMarkdownContainer"] p,
     [data-testid="stMain"] [data-testid="stMarkdownContainer"] li {
-        font-size: 1.28rem;
-        line-height: 1.75;
+        font-size: 1rem;
+        line-height: 1.55;
         overflow-wrap: anywhere;
     }
-    [data-testid="stMain"] [data-testid="stMarkdownContainer"] li + li { margin-top: .45rem; }
+    [data-testid="stMain"] [data-testid="stMarkdownContainer"] li + li { margin-top: .2rem; }
     [data-testid="stMain"] :is([data-testid="stExpander"] details, [data-testid="stForm"]) {
         border: 0;
         border-radius: 0;
@@ -77,24 +79,20 @@ st.markdown(
         background: #CFE4D8;
         color: #18362B;
     }
-    @media (min-width: 768px) {
-        .stMainBlockContainer, section[data-testid="stMain"] .block-container {
-            max-width: 640px;
-            padding-inline: 1.75rem;
-        }
-    }
+    [data-testid="stMain"] [data-testid="stVerticalBlock"] { gap: .6rem; }
+    [data-testid="stMain"] [data-testid="stChatMessage"] { padding-block: .5rem; }
+    [data-testid="stMain"] hr { margin-block: .55rem; }
+    [data-testid="stMain"] :is(button, label, summary) p { font-size: .95rem !important; }
+    [data-testid="stMain"] [data-testid="stCaptionContainer"] p { font-size: .875rem; line-height: 1.45; }
     @media (max-width: 640px) {
-        .stMainBlockContainer, section[data-testid="stMain"] .block-container {
-            padding: 2.5rem 1rem 7rem;
-        }
+        [data-testid="stMain"] [data-testid="stChatMessage"] { padding-inline: .5rem; }
+        [data-testid="stMain"] button { min-height: 2.75rem; }
     }
-    button p, label p { font-size: 1.12rem !important; }
     [data-testid="stAppViewContainer"] :is(input, textarea, [role="combobox"]) {
-        font-size: 1.12rem;
+        font-size: 1rem;
     }
-    [data-testid="stCaptionContainer"] p { font-size: 1rem; }
     [data-testid="stMain"] [data-testid="stMarkdownContainer"] p.question-text {
-        font-size: clamp(1.3rem, 2.6vw, 1.5rem);
+        font-size: clamp(1.05rem, 2.6vw, 1.125rem);
         font-weight: 700;
         line-height: 1.5;
         color: #172E2B;
@@ -112,11 +110,11 @@ st.markdown(
         bottom: 0;
         left: 50%;
         transform: translateX(-50%);
-        width: min(100%, 640px);
+        width: min(100%, 720px);
         z-index: 20;
         background: #FCFBF8;
         border-top: 1px solid #DFEEE5;
-        padding: .55rem .75rem calc(.55rem + env(safe-area-inset-bottom));
+        padding: .4rem .75rem calc(.4rem + env(safe-area-inset-bottom));
     }
     :is(.element-container, .stElementContainer):has(.bottom-nav-marker) { display: none; }
     [data-testid="stVerticalBlock"]:has(> :is(.element-container, .stElementContainer) .bottom-nav-marker)
@@ -391,7 +389,7 @@ elif page == "상담":
                 st.caption("가져온 대화의 화자와 순서를 확인한 뒤 카드를 만들어 주세요.")
             st.session_state.setdefault("conversation_input", st.session_state.get("conversation", ""))
             conversation = st.text_area(
-                "상담 기록", key="conversation_input", height=230,
+                "상담 기록", key="conversation_input", height=160,
                 placeholder="환자: 지난주부터 손목이 아파요.",
                 help="발화가 바뀔 때마다 새 줄에서 환자: 또는 AI:로 시작해 주세요.",
                 on_change=sync_draft, args=("conversation_input", "conversation"),
@@ -508,7 +506,7 @@ elif page == "문서":
                 st.image(upload.getvalue(), caption="OCR 결과와 원본을 대조해 주세요.")
             st.session_state.setdefault(widget_key, st.session_state.get(draft_key, card.get("document") or ""))
             document = st.text_area(
-                "문서 내용 확인 및 수정", key=widget_key, height=180,
+                "문서 내용 확인 및 수정", key=widget_key, height=140,
                 on_change=sync_draft, args=(widget_key, draft_key),
             )
             if st.button("원문 저장", type="primary"):

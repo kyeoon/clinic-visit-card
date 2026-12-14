@@ -50,7 +50,7 @@ def render_interview(title, persist):
         st.error(error)
     pending = bool(messages and messages[-1]["role"] == "user")
     text = st.text_area("증상이나 궁금한 점", placeholder="증상을 입력하거나 https://chatgpt.com/share/… 링크 붙여넣기",
-                        max_chars=2000, height=100, key="interview_text", on_change=checkpoint_draft, disabled=pending)
+                        max_chars=2000, height=80, key="interview_text", on_change=checkpoint_draft, disabled=pending)
     send = st.button("상담 보내기", disabled=pending)
     retry = st.button("상담 답변 다시 받기") if pending else False
     if pending:
@@ -143,7 +143,7 @@ def render_followup(card, persist):
         st.error(error)
     pending = bool(messages and messages[-1]["role"] == "user")
     with st.form("followup_" + card["id"], clear_on_submit=True):
-        text = st.text_area("기록에 대해 궁금한 점", max_chars=2000, height=100)
+        text = st.text_area("기록에 대해 궁금한 점", max_chars=2000, height=80)
         send = st.form_submit_button("질문 보내기", disabled=pending)
     retry = st.button("후속 답변 다시 받기", key="retry_" + card["id"]) if pending else False
     if pending:
