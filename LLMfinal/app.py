@@ -1,3 +1,6 @@
+import os
+from pathlib import Path
+from openrouter_backend import MODEL, openrouter_key, fallback_key
 from uuid import uuid4
 from preview import render_preview, check_model
 from copy import deepcopy
@@ -148,12 +151,26 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
-preview = st.radio("실행 모드", ["실제 AI 상담", "오프라인 체험"], horizontal=True, key="mode") == "오프라인 체험"
-if not preview:
-    with st.expander("AI 연결 확인"):
+openrouter_key.set(None)
+fallback_key.set(None)
+with st.expander("설정 · 실행 환경"):
+    mode = st.radio("실행 환경", ["실제 AI 상담", "오프라인 체험"], horizontal=True, key="mode")
+    preview = mode == "오프라인 체험"
+    if not preview:
+        configured_key = os.getenv("OPENROUTER_API_KEY", "").strip()
+        if not configured_key and any((base / ".streamlit/secrets.toml").is_file()
+                                      for base in (Path.cwd(), Path.home())):
+            configured_key = st.secrets.get("OPENROUTER_API_KEY", "").strip()
+        if not configured_key:
+            configured_key = st.text_input("OpenRouter API 키 (선택)", type="password",
+                                           key="openrouter_input", placeholder="이 세션에서만 사용").strip()
+        if configured_key and st.checkbox("Ollama 연결 실패 시 OpenRouter 무료 모델 사용", value=True):
+            fallback_key.set(configured_key)
         if st.button("Ollama 모델 확인"):
             available, detail = check_model()
             (st.success if available else st.warning)(detail)
+if fallback_key.get():
+    st.caption(f"Ollama 연결 실패 시 상담·문서 내용이 OpenRouter 및 선택된 무료 모델 제공업체로 전송됩니다. 가상 사례를 사용해 주세요. {MODEL}은 요청마다 모델이 달라질 수 있습니다.")
 st.session_state.setdefault("active_editor", None)
 st.session_state.setdefault("active_page", "상담")
 if not preview and "card" not in st.session_state:

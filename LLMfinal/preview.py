@@ -38,35 +38,45 @@ def render_preview(page, navigate, render_guidance, persist):
         st.session_state.preview_card = card
     card = deepcopy(st.session_state.preview_card)
     if page == "상담":
-        st.subheader("손목 통증 상담 예시")
-        for line in card["conversation"].splitlines():
-            speaker, message = line.split(": ", 1)
-            with st.chat_message("user" if speaker == "환자" else "assistant"):
-                st.write(message)
-        st.button("진료 카드 열기", on_click=navigate, args=("진료 카드",))
         if card["document"]:
-            st.subheader("문서에 대한 후속 질문")
-            for item in sample["followup"]:
-                with st.chat_message("user"):
-                    st.write(item["question"])
-                with st.chat_message("assistant"):
-                    if item.get("evidence"):
-                        st.success("답변 가능")
-                        st.write(item["answer"])
-                        st.caption("근거 원문")
-                        st.text(item["evidence"])
-                    else:
-                        st.info("답변 보류")
-                        st.write(item["answer"])
-                        added = any(q["text"] == item["question"] for q in card["questions"])
-                        if st.button("질문 목록에 추가됨" if added else "의료진에게 물어볼 질문에 추가", disabled=added):
-                            card["questions"].append(dict(id=str(uuid4()), text=item["question"], evidence=None, confirmed=False))
-                            persist(card)
+            st.subheader("진료 후 궁금한 점")
+            with st.expander("진료 전 상담 다시 보기"):
+                st.text(card["conversation"])
+            options = {item["question"]: item for item in sample["followup"]}
+            selected = st.radio("안내문을 보고 궁금한 질문을 선택해 보세요.", list(options),
+                                key="preview_question_" + card["id"])
+            item = options[selected]
+            with st.chat_message("assistant"):
+                if item.get("evidence"):
+                    st.success("답변 가능 · 안내문에서 확인했어요")
+                    st.write(item["answer"])
+                    st.caption("근거 원문")
+                    st.text(item["evidence"])
+                else:
+                    st.info("답변 보류 · 의료진에게 확인해 주세요")
+                    st.write(item["answer"])
+                    added = any(q["text"] == selected for q in card["questions"])
+                    if st.button("질문 목록에 추가됨" if added else "의료진에게 물어볼 질문에 추가",
+                                 key="preview_add_" + selected, disabled=added):
+                        card["questions"].append(dict(id=str(uuid4()), text=selected, evidence=None, confirmed=False))
+                        persist(card)
+        else:
+            st.subheader("과제 마감 전, 오른쪽 손목이 아파요")
+            for line in card["conversation"].splitlines():
+                speaker, message = line.split(": ", 1)
+                with st.chat_message("user" if speaker == "환자" else "assistant"):
+                    st.write(message)
+        st.button("진료 카드 열기", on_click=navigate, args=("진료 카드",))
     elif page == "문서":
         st.subheader("손목 진료 안내문 예시")
         if not card["document"] and st.button("예시 문서 불러오기"):
             card["document"] = sample["document"]
             card["guidance"] = sample["guidance"]
+            for question in card["questions"]:
+                index = sample["links"].get(question["text"])
+                if index is not None:
+                    finding = card["guidance"]["findings"][index]
+                    question.update(evidence=finding["evidence"], explanation=finding["explanation"])
             persist(card)
         if card["document"]:
             st.text(card["document"])

@@ -7,3 +7,5 @@ data/
 share-debug*.png
 share-debug*.html
 share-debug*.json
+
+.streamlit/secrets.toml

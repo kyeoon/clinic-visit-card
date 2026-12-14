@@ -1,4 +1,5 @@
 """Local card archive; migrate the original singleton without losing its payload."""
+from contextvars import ContextVar
 import json
 import sqlite3
 from pathlib import Path
@@ -7,9 +8,13 @@ from uuid import uuid4
 DB_PATH = Path(__file__).parent / "data" / "cards.sqlite3"
 
 
+session_db = ContextVar("session_db", default=None)
+
+
 def connect():
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(DB_PATH)
+    path = session_db.get() or DB_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(path)
     with connection:
         connection.execute("CREATE TABLE IF NOT EXISTS card_archive (id TEXT PRIMARY KEY, payload TEXT NOT NULL, updated_at TEXT NOT NULL)")
         connection.execute("CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY)")

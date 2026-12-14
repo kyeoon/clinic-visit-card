@@ -5,7 +5,7 @@ import streamlit as st
 from analysis_backend import analyze_conversation, ModelAnswerError
 from chat_backend import interview, followup, transcript
 from shared_chat import read_shared_chat
-from storage import save_card
+from storage import save_card, session_db
 from drafts_ui import checkpoint_draft
 
 
@@ -96,7 +96,10 @@ def render_interview(title, persist):
             persist({"id": str(uuid4()), "title": title.strip() or "진료 준비 상담", "conversation": conversation,
                      "memo": memo, "document": None, "interview_messages": list(messages),
                      "questions": [{"id": str(uuid4()), "text": q, "evidence": None, "confirmed": False} for q in questions]})
-    st.caption("상담은 임시 저장됩니다. 입력 중인 글은 입력창 밖을 누르면 저장됩니다. 새로고침 후 ‘작성 중인 상담 이어서 하기’에서 복원할 수 있습니다.")
+    if session_db.get() is not None:
+        st.caption("이 탭에서만 상담을 이어갈 수 있습니다. 새로고침 전에 카드를 내려받아 주세요.")
+    else:
+        st.caption("상담은 임시 저장됩니다. 입력 중인 글은 입력창 밖을 누르면 저장됩니다. 새로고침 후 ‘작성 중인 상담 이어서 하기’에서 복원할 수 있습니다.")
 
 
 def add_followup_question(card, question, index, persist):
