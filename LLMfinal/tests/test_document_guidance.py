@@ -60,7 +60,7 @@ class GuidanceTests(unittest.TestCase):
                 'id': 'wrist', 'title': '손목', 'document': DOC, 'memo': '손목 통증',
                 'conversation': '환자: 손목이 아파요.', 'questions': [], 'guidance': draft.model_dump(),
             })
-            app = AppTest.from_file('app.py').run()
+            app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run()
             self.assertFalse(app.exception)
             tab = app.button(key='nav_문서').click().run()
             labels = [item.value for item in tab.caption if item.value in

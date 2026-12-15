@@ -9,7 +9,7 @@ from streamlit.testing.v1 import AppTest
 class PreviewTest(unittest.TestCase):
     def test_offline_walkthrough(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(storage, "DB_PATH", Path(temp)/"cards.db"):
-            app = AppTest.from_file("app.py").run()
+            app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run()
             app.radio(key="mode").set_value("오프라인 체험").run()
 
             def click(label):

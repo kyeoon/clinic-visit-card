@@ -36,7 +36,7 @@ class ArchiveTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.object(storage, 'DB_PATH', Path(directory)/'cards.db'):
             for name in ['a','b']:
                 storage.save_card({'id':name, 'title':name, 'conversation':name, 'memo':name, 'document':None, 'questions':[{'id':'q'+name,'text':name,'evidence':None,'confirmed':False}]})
-            app = AppTest.from_file('app.py').run()
+            app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run()
             self.assertFalse(app.exception)
             self.assertEqual(app.session_state.active_page, '상담')
             app.button(key='nav_진료 카드').click().run()
@@ -45,7 +45,7 @@ class ArchiveTests(unittest.TestCase):
             next(b for b in app.button if b.label=='확인 완료').click().run()
             self.assertFalse(app.exception)
             self.assertEqual(storage.load_card('b')['questions'][0]['answer_note'], '진료 답변')
-            app = AppTest.from_file('app.py').run()
+            app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run()
             app.selectbox[0].select('a').run()
             self.assertFalse(app.exception)
             self.assertIsNone(app.session_state.active_editor)
@@ -57,7 +57,8 @@ class ArchiveTests(unittest.TestCase):
             self.assertEqual(app.session_state.card['id'], 'a')
             self.assertFalse(app.session_state.new_card)
             next(b for b in app.button if b.label=='+ 새 카드 만들기').click().run()
-            app.text_area(key='conversation_input').set_value('환자: 손목이 아파요.')
+            app.text_area(key='conversation_input').set_value('환자: 손목이 아파요.').run()
+            self.assertFalse(next(b for b in app.button if b.label=='진료 준비 카드 만들기').disabled)
             with patch('analysis_backend.analyze_conversation', return_value=('손목 통증', [])) as analyze:
                 next(b for b in app.button if b.label=='진료 준비 카드 만들기').click().run()
             analyze.assert_called_once_with('환자: 손목이 아파요.', live=True)
