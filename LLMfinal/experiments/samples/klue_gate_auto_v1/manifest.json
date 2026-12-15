@@ -1,0 +1,36 @@
+{
+  "dataset": "KLUE-MRC",
+  "revision": "349481ec73fff722f88e0453ca05c77a447d967c",
+  "license": "CC-BY-SA-4.0",
+  "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
+  "upstream_sha256": {
+    "train-00000-of-00001.parquet": "45fcfd50b99aed4cd55c8c5856e42aa4a5139808cc36b36994b3c1991aca93dd",
+    "validation-00000-of-00001.parquet": "f576c924f471702a6fa3369d314bea2e47545c56736f371a2adb90ed15913738"
+  },
+  "candidate_sha256": "f192faf2c7a9b1ce7dda52074e178ffaab59f7c52d5ca173a9576ff7bb62d679",
+  "counts": {
+    "train": {
+      "answerable": 100,
+      "unanswerable": 100
+    },
+    "validation": {
+      "answerable": 20,
+      "unanswerable": 20
+    },
+    "test": {
+      "answerable": 20,
+      "unanswerable": 20
+    }
+  },
+  "excluded": {
+    "context_length": 5576,
+    "complex_question_type": 3373,
+    "ambiguous_evidence_sentences": 106,
+    "answer_crosses_sentences": 8
+  },
+  "reviewed": 0,
+  "automatically_validated": 280,
+  "validation_policy": "public_label_automatic_v1",
+  "medical_dataset": false,
+  "notes": "Public benchmark subset, not official KLUE score. No LLM-generated questions or documents. Existing clinical tests not used. 1200-character cap is not a token-length guarantee."
+}

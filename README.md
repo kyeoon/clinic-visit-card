@@ -1,5 +1,9 @@
 # 진료실에 가져가는 한 장
 
+**[최종 제출본 · 실행 방법](LLMfinal/README.md)** · [발표자료 PDF](LLMfinal/docs/presentation.pdf) · [실험 코드와 데이터](LLMfinal/experiments/README.md)
+
+아래는 개발용 루트 코드에 대한 설명입니다. 과제 재현은 `LLMfinal`에서 시작하세요.
+
 상담에서 환자가 직접 말한 증상과 질문을 정리하고, 진료 후 문서를 참고해 다음 진료를 준비하는 개인용 Streamlit 앱입니다.
 
 ## 사용 흐름

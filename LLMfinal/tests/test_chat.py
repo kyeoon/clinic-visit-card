@@ -70,7 +70,7 @@ class ChatTests(unittest.TestCase):
     def test_chat_ui_failure_retry_card_creation_and_isolation(self):
         from streamlit.testing.v1 import AppTest
         with tempfile.TemporaryDirectory() as directory, patch.object(storage, "DB_PATH", Path(directory)/"cards.db"):
-            app = AppTest.from_file("app.py").run()
+            app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run()
             next(t for t in app.text_area if t.label == "증상이나 궁금한 점").set_value("손목이 아파요")
             with patch("chat_ui.interview", side_effect=ModelAnswerError("Ollama 서버에 연결할 수 없습니다.")):
                 next(b for b in app.button if b.label == "상담 보내기").click().run()
@@ -84,7 +84,7 @@ class ChatTests(unittest.TestCase):
             self.assertFalse(app.exception)
             new_id = app.session_state.card["id"]
             self.assertEqual(app.session_state.active_page, "진료 카드")
-            app = AppTest.from_file("app.py").run()
+            app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run()
             self.assertEqual(app.session_state.card["id"], new_id)
             next(t for t in app.text_area if t.label == "기록에 대해 궁금한 점").set_value("며칠 쉬어야 하나요?")
             with patch("chat_ui.followup", side_effect=ValueError("offline")):
@@ -97,7 +97,7 @@ class ChatTests(unittest.TestCase):
             self.assertEqual(len(storage.load_card(new_id)["questions"]), 1)
             self.assertFalse(storage.load_card(new_id)["questions"][0].get("resolved", False))
             storage.save_card(self.card)
-            app = AppTest.from_file("app.py").run()
+            app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run()
             self.assertFalse(app.exception)
             self.assertEqual(app.session_state.card["id"], "a")
             self.assertFalse(app.session_state.card.get("followup_messages"))
@@ -110,7 +110,7 @@ class ChatTests(unittest.TestCase):
         link = "https://chatgpt.com/share/example"
         conversation = "환자: 손목이 아파요."
         with tempfile.TemporaryDirectory() as directory, patch.object(storage, "DB_PATH", Path(directory) / "cards.db"):
-            app = AppTest.from_file("app.py").run()
+            app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run()
             self.assertEqual(app.session_state.active_page, "상담")
             self.assertEqual([b.label for b in app.button if str(b.key).startswith("nav_")],
                              ["상담", "진료 카드", "문서"])
@@ -125,7 +125,7 @@ class ChatTests(unittest.TestCase):
             analyze.assert_called_once_with(conversation, live=True)
             self.assertEqual(app.session_state.active_page, "진료 카드")
             card_id = app.session_state.card["id"]
-            app = AppTest.from_file("app.py").run()
+            app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run()
             app.button(key="nav_문서").click().run()
             app.text_area(key="document_input_" + card_id).set_value("2주 후 재진.").run()
             app.button(key="nav_상담").click().run()
@@ -153,7 +153,7 @@ class ChatTests(unittest.TestCase):
         ]
         with tempfile.TemporaryDirectory() as directory, patch.object(storage, "DB_PATH", Path(directory)/"cards.db"):
             storage.save_card(self.card)
-            app = AppTest.from_file("app.py").run()
+            app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run()
             supported_reply = app.chat_message[1]
             self.assertIn("답변 가능", supported_reply.get("success")[0].value)
             self.assertEqual(supported_reply.get("text")[0].value, "2주 후 재진.")

@@ -1,11 +1,13 @@
 # 서버 설치와 검증
 
+기본 환경은 [제출본 실행 안내](README.md#server)를 따릅니다. 아래는 추가 기능과 수동 검증 절차입니다.
+
 ## ChatGPT 공유 링크 가져오기
 
-기존 앱 환경에 선택 기능을 설치합니다. 아래 예시의 `/data/20243704`는 본인 서버 작업 경로에 맞춥니다.
+기존 앱 환경에 선택 기능을 설치합니다. 아래 예시의 `$HOME`는 본인 서버 작업 경로에 맞춥니다.
 
 ```bash
-export PLAYWRIGHT_BROWSERS_PATH=/data/20243704/playwright-browsers
+export PLAYWRIGHT_BROWSERS_PATH=$HOME/playwright-browsers
 python -m pip install --no-cache-dir -r requirements-share.txt
 python -m playwright install chromium
 python -m streamlit run app.py --server.address 127.0.0.1 --server.port 8501
