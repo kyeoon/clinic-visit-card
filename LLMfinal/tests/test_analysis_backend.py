@@ -2,7 +2,7 @@
 import unittest
 from unittest.mock import patch
 
-from analysis_backend import CardResult, CardReview, analyze_conversation, conversation_turns, validate_card
+from src.analysis_backend import CardResult, CardReview, analyze_conversation, conversation_turns, validate_card
 
 
 WRIST = """환자: 지난주부터 오른쪽 손목이 너무 아파.
@@ -22,7 +22,7 @@ def item(text, turn_id=1, evidence=None):
 
 class ConversationTests(unittest.TestCase):
     def setUp(self):
-        patcher = patch('analysis_backend.extract_patient_questions', return_value=[])
+        patcher = patch('src.analysis_backend.extract_patient_questions', return_value=[])
         self.question_extractor = patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -34,7 +34,7 @@ class ConversationTests(unittest.TestCase):
             item('손목이 아파.'),
             item('손목 사용 감소 기간: 3~7일', 2, '며칠 덜 써야 좋아질까?'),
         ], questions=[])
-        with patch('analysis_backend.infer', side_effect=[draft, CardReview(valid=True, issues=[])]):
+        with patch('src.analysis_backend.infer', side_effect=[draft, CardReview(valid=True, issues=[])]):
             memo, questions = analyze_conversation(text, live=True)
         self.assertEqual(questions, ['며칠 덜 써야 좋아질까?'])
         self.assertNotIn('3~7', memo)
@@ -44,7 +44,7 @@ class ConversationTests(unittest.TestCase):
         draft = CardResult(memo_items=[
             item('손목 사용 감소 기간: 3–7일', 1, '3~7일 정도 덜 썼어요.')
         ], questions=[])
-        with patch('analysis_backend.infer', side_effect=[draft, CardReview(valid=True, issues=[])]):
+        with patch('src.analysis_backend.infer', side_effect=[draft, CardReview(valid=True, issues=[])]):
             memo, _ = analyze_conversation(text, live=True)
         self.assertIn('3–7일', memo)
 
@@ -75,7 +75,7 @@ class ConversationTests(unittest.TestCase):
 
     def test_full_conversation_model_input_and_empty_questions(self):
         result = CardResult(memo_items=[item('지난주부터 오른쪽 손목이 너무 아파.')], questions=[])
-        with patch('analysis_backend.infer', side_effect=[result, CardReview(valid=True, issues=[])]) as infer:
+        with patch('src.analysis_backend.infer', side_effect=[result, CardReview(valid=True, issues=[])]) as infer:
             memo, questions = analyze_conversation(WRIST, live=True)
         self.assertIn('손목', memo)
         self.assertEqual(questions, [])
@@ -85,7 +85,7 @@ class ConversationTests(unittest.TestCase):
     def test_ai_source_is_repaired_once_and_reviewed(self):
         invalid = CardResult(memo_items=[item('추가 확인 필요', 4, '가만히 있을 때는 전혀 아프지 않아?')], questions=[])
         corrected = CardResult(memo_items=[item('지난주부터 오른쪽 손목이 너무 아파.')], questions=[])
-        with patch('analysis_backend.infer', side_effect=[
+        with patch('src.analysis_backend.infer', side_effect=[
             invalid, corrected, CardReview(valid=True, issues=[])
         ]) as infer:
             self.assertEqual(analyze_conversation(WRIST, live=True)[1], [])
@@ -94,7 +94,7 @@ class ConversationTests(unittest.TestCase):
 
     def test_failed_repair_is_not_accepted_or_retried(self):
         invalid = CardResult(memo_items=[item('추가 확인 필요', 4, '가만히 있을 때는 전혀 아프지 않아?')], questions=[])
-        with patch('analysis_backend.infer', side_effect=[invalid, invalid]) as infer:
+        with patch('src.analysis_backend.infer', side_effect=[invalid, invalid]) as infer:
             with self.assertRaisesRegex(ValueError, 'AI 발화'):
                 analyze_conversation(WRIST, live=True)
         self.assertEqual(infer.call_count, 2)
@@ -109,7 +109,7 @@ class ConversationTests(unittest.TestCase):
         result = CardResult(memo_items=[item('지난주부터 오른쪽 손목이 너무 아파.')],
                             questions=[item('손바닥 쪽 손목 중앙이 아파', 3)])
         with self.assertRaises(ValueError):
-            with patch('analysis_backend.infer', side_effect=[result, CardReview(valid=False, issues=['증상 진술'])]):
+            with patch('src.analysis_backend.infer', side_effect=[result, CardReview(valid=False, issues=['증상 진술'])]):
                 analyze_conversation(WRIST, live=True)
 
     def test_real_and_indirect_questions(self):
@@ -136,7 +136,7 @@ class ConversationTests(unittest.TestCase):
         text = '환자: 손목이 아파. AI가 "가만히 있어도 아파?"라고 물었어요.'
         result = CardResult(memo_items=[item('손목이 아파.')],
                             questions=[item('가만히 있어도 아파?')])
-        with patch('analysis_backend.infer', side_effect=[result, CardReview(valid=False, issues=['인용문'])]):
+        with patch('src.analysis_backend.infer', side_effect=[result, CardReview(valid=False, issues=['인용문'])]):
             with self.assertRaises(ValueError):
                 analyze_conversation(text, live=True)
 

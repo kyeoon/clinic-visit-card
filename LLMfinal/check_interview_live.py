@@ -2,7 +2,7 @@
 import argparse
 import json
 from pathlib import Path
-from chat_backend import interview
+from src.chat_backend import interview
 
 SCENARIOS = {
     'abdominal': {

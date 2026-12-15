@@ -1,7 +1,7 @@
 """Source-grounded follow-up and interview public entry point."""
 from pydantic import BaseModel, Field
-from analysis_backend import infer, CardReview, conversation_turns, resolve_ocr_quote
-from interview_flow import interview
+from src.analysis_backend import infer, CardReview, conversation_turns, resolve_ocr_quote
+from src.interview_flow import interview
 
 
 class InterviewReply(BaseModel):

@@ -4,8 +4,8 @@ from contextlib import redirect_stdout
 from io import StringIO
 from unittest.mock import patch
 
-from analysis_backend import ModelAnswerError
-from interview_flow import (Update, TurnInterpretation, SemanticReview, interview,
+from src.analysis_backend import ModelAnswerError
+from src.interview_flow import (Update, TurnInterpretation, SemanticReview, interview,
                             empty_memory, apply_updates, select_question, QUESTIONS)
 
 
@@ -23,7 +23,7 @@ class InterviewFlowTests(unittest.TestCase):
         responses = [] if parsed is None else [parsed]
         if parsed and parsed.updates:
             responses.append(SemanticReview(approved_topics=approved if approved is not None else [u.topic for u in parsed.updates]))
-        with patch("interview_flow.infer", side_effect=responses) as model:
+        with patch("src.interview_flow.infer", side_effect=responses) as model:
             reply = interview(messages)
         saved = messages[-1]
         messages.append({"role": "assistant", "content": reply})
@@ -90,13 +90,13 @@ class InterviewFlowTests(unittest.TestCase):
 
     def test_retry_is_idempotent_and_failed_call_does_not_advance(self):
         messages = [{"role": "user", "content": "배가 아파"}]
-        with patch("interview_flow.infer", side_effect=ModelAnswerError("연결 실패")):
+        with patch("src.interview_flow.infer", side_effect=ModelAnswerError("연결 실패")):
             with self.assertRaises(ModelAnswerError):
                 interview(messages)
         self.assertNotIn("interview_flow", messages[-1])
-        with patch("interview_flow.infer", return_value=extraction()):
+        with patch("src.interview_flow.infer", return_value=extraction()):
             reply = interview(messages)
-        with patch("interview_flow.infer") as model:
+        with patch("src.interview_flow.infer") as model:
             self.assertEqual(interview(messages), reply)
             model.assert_not_called()
         self.assertEqual(messages[-1]["interview_flow"]["asked"]["부위"], 1)
@@ -134,7 +134,7 @@ class InterviewFlowTests(unittest.TestCase):
 
     def test_review_failure_does_not_commit_partial_turn(self):
         messages = [{"role": "user", "content": "어제부터 아파"}]
-        with patch("interview_flow.infer", side_effect=[extraction(update("시작 시점", "어제부터")),
+        with patch("src.interview_flow.infer", side_effect=[extraction(update("시작 시점", "어제부터")),
                                                         ModelAnswerError("검토 응답 실패")]):
             with self.assertRaises(ModelAnswerError):
                 interview(messages)
@@ -142,7 +142,7 @@ class InterviewFlowTests(unittest.TestCase):
 
     def test_live_runner_reports_missing_extraction_as_failure(self):
         from check_interview_live import run_case, SCENARIOS
-        with patch("interview_flow.infer", return_value=extraction()), redirect_stdout(StringIO()):
+        with patch("src.interview_flow.infer", return_value=extraction()), redirect_stdout(StringIO()):
             result = run_case("abdominal", SCENARIOS["abdominal"])
         self.assertFalse(result["passed"])
         self.assertTrue(any("누락" in failure for failure in result["failures"]))

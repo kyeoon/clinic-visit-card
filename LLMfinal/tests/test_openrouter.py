@@ -4,13 +4,13 @@ from io import BytesIO
 from urllib.error import HTTPError
 from unittest.mock import patch
 
-from analysis_backend import CardResult, CardReview, ModelAnswerError, infer
-from openrouter_backend import openrouter_key, output_schema
+from src.analysis_backend import CardResult, CardReview, ModelAnswerError, infer
+from src.openrouter_backend import openrouter_key, output_schema
 
 
 class OpenRouterTests(unittest.TestCase):
-    @patch("openrouter_backend.time.sleep")
-    @patch("openrouter_backend.urlopen")
+    @patch("src.openrouter_backend.time.sleep")
+    @patch("src.openrouter_backend.urlopen")
     def test_transient_and_persistent_503(self, api, sleep):
         def unavailable():
             return HTTPError("test", 503, "unavailable", {}, None)
@@ -30,7 +30,7 @@ class OpenRouterTests(unittest.TestCase):
         token = openrouter_key.set("test-secret")
         self.addCleanup(openrouter_key.reset, token)
 
-    @patch("openrouter_backend.urlopen")
+    @patch("src.openrouter_backend.urlopen")
     def test_schema_and_validation(self, api):
         def reply(text):
             return BytesIO(json.dumps({"choices": [{"finish_reason": "stop",
@@ -50,7 +50,7 @@ class OpenRouterTests(unittest.TestCase):
         with self.assertRaisesRegex(ModelAnswerError, "형식"):
             infer("검토", {}, CardReview)
 
-    @patch("openrouter_backend.urlopen")
+    @patch("src.openrouter_backend.urlopen")
     def test_no_fallback_or_key_disclosure(self, api):
         api.side_effect = HTTPError("test", 429, "test-secret", {}, None)
         with self.assertRaisesRegex(ModelAnswerError, "한도") as error:
@@ -64,12 +64,12 @@ class OpenRouterTests(unittest.TestCase):
 
 class AutomaticFallbackTests(unittest.TestCase):
     def setUp(self):
-        from openrouter_backend import fallback_key
+        from src.openrouter_backend import fallback_key
         self.addCleanup(fallback_key.reset, fallback_key.set("fake-key"))
         self.addCleanup(openrouter_key.reset, openrouter_key.set(None))
 
-    @patch("analysis_backend.generate")
-    @patch("analysis_backend.urlopen")
+    @patch("src.analysis_backend.generate")
+    @patch("src.analysis_backend.urlopen")
     def test_prefer_ollama_and_keep_validation_failures_local(self, local, external):
         local.return_value = BytesIO(json.dumps({"message": {"content": '{"valid":true,"issues":[]}'}}).encode())
         self.assertTrue(infer("검토", {}, CardReview).valid)
@@ -78,8 +78,8 @@ class AutomaticFallbackTests(unittest.TestCase):
             infer("검토", {}, CardReview)
         external.assert_not_called()
 
-    @patch("analysis_backend.generate")
-    @patch("analysis_backend.urlopen")
+    @patch("src.analysis_backend.generate")
+    @patch("src.analysis_backend.urlopen")
     def test_unavailable_model_and_review_use_fallback(self, local, external):
         local.side_effect = HTTPError("test", 404, "not found", {}, None)
         external.return_value = CardReview(valid=True, issues=[])
@@ -88,8 +88,8 @@ class AutomaticFallbackTests(unittest.TestCase):
         self.assertEqual(local.call_count, 1)
         self.assertEqual(external.call_count, 2)
 
-    @patch("openrouter_backend.urlopen")
-    @patch("analysis_backend.urlopen", side_effect=ConnectionRefusedError())
+    @patch("src.openrouter_backend.urlopen")
+    @patch("src.analysis_backend.urlopen", side_effect=ConnectionRefusedError())
     def test_connection_refused_uses_openrouter(self, local, external):
         external.return_value = BytesIO(json.dumps({"choices": [{"finish_reason": "stop",
             "message": {"content": '{"valid":true,"issues":[]}'}}]}).encode())

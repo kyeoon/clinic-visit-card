@@ -5,8 +5,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from streamlit.testing.v1 import AppTest
-import storage
-from analysis_backend import ModelAnswerError
+from src import storage
+from src.analysis_backend import ModelAnswerError
 
 
 def click(app, label):
@@ -33,7 +33,7 @@ class RecoveryTests(unittest.TestCase):
         app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run()
         app.button(key="resume_" + draft["id"]).click().run()
         self.assertEqual(app.text_area(key="interview_text").value, draft["input"])
-        with patch("chat_ui.interview", side_effect=ModelAnswerError("offline")):
+        with patch("src.chat_ui.interview", side_effect=ModelAnswerError("offline")):
             click(app, "상담 보내기")
         self.assertEqual(storage.list_drafts()[0]["input"], "")
         click(app, "+ 새 카드 만들기")
@@ -43,9 +43,9 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(len(storage.list_drafts()), 2)
         app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run()
         app.button(key="resume_" + draft["id"]).click().run()
-        with patch("chat_ui.interview", return_value="어느 부분이 아픈가요?"):
+        with patch("src.chat_ui.interview", return_value="어느 부분이 아픈가요?"):
             click(app, "상담 답변 다시 받기")
-        with patch("chat_ui.analyze_conversation", return_value=("배 통증", [])):
+        with patch("src.chat_ui.analyze_conversation", return_value=("배 통증", [])):
             click(app, "이 상담으로 진료 카드 만들기")
         self.assertEqual(storage.load_card()["title"], "배 통증")
         self.assertNotIn(draft["id"], [d["id"] for d in storage.list_drafts()])
@@ -54,7 +54,7 @@ class RecoveryTests(unittest.TestCase):
     def test_pending_interview_edit_clears_cached_turn_and_cancel_unblocks(self):
         app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run()
         app.text_area(key="interview_text").set_value("어제부터 아파요")
-        with patch("chat_ui.interview", side_effect=ModelAnswerError("offline")):
+        with patch("src.chat_ui.interview", side_effect=ModelAnswerError("offline")):
             click(app, "상담 보내기")
         app.session_state.interview_messages[-1]["interview_flow"] = {"stale": True}
         app.session_state.interview_messages[-1]["interview_reply"] = "오래된 응답"
@@ -62,11 +62,11 @@ class RecoveryTests(unittest.TestCase):
         app.text_area(key="pending_text_interview").set_value("사흘 전부터 아파요")
         click(app, "수정 내용 저장")
         self.assertEqual(storage.list_drafts()[0]["messages"], [{"role": "user", "content": "사흘 전부터 아파요"}])
-        with patch("chat_ui.interview", return_value="어디가 아픈가요?") as model:
+        with patch("src.chat_ui.interview", return_value="어디가 아픈가요?") as model:
             click(app, "상담 답변 다시 받기")
         self.assertEqual(model.call_args.args[0][0]["content"], "사흘 전부터 아파요")
         app.text_area(key="interview_text").set_value("배")
-        with patch("chat_ui.interview", side_effect=ModelAnswerError("offline")):
+        with patch("src.chat_ui.interview", side_effect=ModelAnswerError("offline")):
             click(app, "상담 보내기")
         click(app, "마지막 입력 취소")
         self.assertEqual(len(storage.list_drafts()[0]["messages"]), 2)
@@ -81,7 +81,7 @@ class RecoveryTests(unittest.TestCase):
     def test_cancelling_only_turn_does_not_restore_deleted_input(self):
         app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run()
         app.text_area(key="interview_text").set_value("잘못 보낸 내용")
-        with patch("chat_ui.interview", side_effect=ModelAnswerError("offline")):
+        with patch("src.chat_ui.interview", side_effect=ModelAnswerError("offline")):
             click(app, "상담 보내기")
         self.assertEqual(len(storage.list_drafts()), 1)
         click(app, "마지막 입력 취소")
@@ -94,7 +94,7 @@ class RecoveryTests(unittest.TestCase):
         app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run()
         app.button(key="nav_문서").click().run()
         app.text_area(key="document_input_a").set_value("2주 후 재진.").run()
-        with patch("analysis_backend.match_document", side_effect=ModelAnswerError("offline")) as model:
+        with patch("src.analysis_backend.match_document", side_effect=ModelAnswerError("offline")) as model:
             click(app, "원문 저장")
             model.assert_not_called()
             click(app, "저장된 문서로 질문 분석")

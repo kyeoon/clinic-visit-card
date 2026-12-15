@@ -3,7 +3,7 @@ import unittest
 
 from streamlit.testing.v1 import AppTest
 
-import storage
+from src import storage
 
 
 class CloudArchiveTests(unittest.TestCase):

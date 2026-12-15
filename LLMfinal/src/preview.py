@@ -24,7 +24,7 @@ def check_model():
 
 def render_preview(page, navigate, render_guidance, persist):
     st.info("손목 통증 사례를 재구성한 예시입니다. AI 호출 없이 진행하며 수정 내용은 이 세션에만 남습니다.")
-    fixture = Path(__file__).parent / "samples" / "wrist_preview.json"
+    fixture = Path(__file__).resolve().parents[1] / "samples" / "wrist_preview.json"
     sample = json.loads(fixture.read_text(encoding="utf-8-sig"))
     if st.button("체험 초기화"):
         st.session_state.pop("preview_card", None)

@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 import tempfile
-import storage
+from src import storage
 from streamlit.testing.v1 import AppTest
 
 
