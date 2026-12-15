@@ -2,7 +2,7 @@
 
 [웹에서 실행하기](https://clinic-visit-card-gxrykizwivvgnqfytwgrvf.streamlit.app/) · [발표자료 PDF · 21장](docs/presentation.pdf) · [실험 재현 방법](experiments/README.md) · [평가 결과](results/README.md)
 
-> 웹에서는 가상 사례만 사용하세요. 외부 모델이 응답하지 않으면 **설정 · 실행 환경 → 오프라인 체험**에서 예시를 확인할 수 있습니다.
+> 모델이 응답하지 않으면 **설정 · 실행 환경 → 오프라인 체험**에서 예시를 확인할 수 있습니다.
 
 직접 대화하거나 ChatGPT 공유 링크로 가져온 상담을 진료 카드로 정리하고, 진료 후 안내문에서 확인할 수 있는 정보와 의료진에게 다시 물어볼 질문을 구분합니다.
 
@@ -50,7 +50,7 @@ python -m pip install -r requirements-ocr.txt
 
 ### 터미널 A · Ollama 실행
 
-[Linux 설치 안내](https://docs.ollama.com/linux)에 따라 Ollama를 설치하고 `ollama --version`으로 확인합니다. 학교 서버에서는 관리자가 설치한 실행 파일을 우선 사용합니다. 이미 실행 중이면 아래 서버를 중복 실행하지 않습니다.
+[Linux 설치 안내](https://docs.ollama.com/linux)에 따라 Ollama를 설치하고 `ollama --version`으로 확인합니다. 이미 실행 중이면 아래 서버를 중복 실행하지 않습니다.
 
 ```bash
 export OLLAMA_HOST=127.0.0.1:11434
@@ -75,16 +75,6 @@ python -m streamlit run app.py --server.address 127.0.0.1 --server.port 8501
 ```
 
 목록에 `qwen3:8b`가 이미 있으면 pull을 생략합니다. 연결 거부는 터미널 A와 포트를, 모델이 보이지 않으면 실행 중인 Ollama의 모델 저장 경로를 확인합니다. Conda 사용 시 첫 줄은 해당 환경 활성화 명령으로 바꿉니다.
-
-### 노트북에서 접속
-
-노트북 PowerShell에서 계정과 주소를 바꿔 실행합니다. VS Code Remote SSH에서 8501 포트를 이미 전달했다면 이 단계는 생략합니다.
-
-```powershell
-ssh -o ExitOnForwardFailure=yes -N -L 127.0.0.1:8501:127.0.0.1:8501 계정@서버주소
-```
-
-터미널을 유지하고 [앱 열기](http://127.0.0.1:8501) → **설정 · 실행 환경 → 실제 AI 상담 → Ollama 모델 확인**을 누릅니다. OpenRouter 전환 옵션이 보이면 해제하고 위 웹 시연과 동일한 가상 사례로 확인합니다. 종료할 때는 직접 실행한 앱과 터널에서 각각 Ctrl+C를 누릅니다.
 
 <a id="windows"></a>
 ## 3. Windows 로컬 실행
