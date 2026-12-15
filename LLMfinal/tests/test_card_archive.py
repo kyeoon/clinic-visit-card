@@ -4,8 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-import storage
-from card_export import export_html
+from src import storage
+from src.card_export import export_html
 
 class ArchiveTests(unittest.TestCase):
     def test_migration_and_independent_cards(self):
@@ -59,7 +59,7 @@ class ArchiveTests(unittest.TestCase):
             next(b for b in app.button if b.label=='+ 새 카드 만들기').click().run()
             app.text_area(key='conversation_input').set_value('환자: 손목이 아파요.').run()
             self.assertFalse(next(b for b in app.button if b.label=='진료 준비 카드 만들기').disabled)
-            with patch('analysis_backend.analyze_conversation', return_value=('손목 통증', [])) as analyze:
+            with patch('src.analysis_backend.analyze_conversation', return_value=('손목 통증', [])) as analyze:
                 next(b for b in app.button if b.label=='진료 준비 카드 만들기').click().run()
             analyze.assert_called_once_with('환자: 손목이 아파요.', live=True)
             self.assertFalse(app.exception)

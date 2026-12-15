@@ -2,7 +2,7 @@
 import unittest
 from unittest.mock import Mock
 
-from shared_chat import has_failed_response, load_complete_turns
+from src.shared_chat import has_failed_response, load_complete_turns
 
 
 FAILED = [["user", "손목이 아파"], ["assistant", "This response couldn’t load."]]

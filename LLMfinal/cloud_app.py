@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 
 import streamlit as st
 
-from storage import session_db
+from src.storage import session_db
 
 
 if "_archive" not in st.session_state:

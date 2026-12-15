@@ -1,7 +1,7 @@
 """Durable drafts for this local, single-user card archive."""
 from uuid import uuid4
 import streamlit as st
-from storage import save_draft, delete_draft
+from src.storage import save_draft, delete_draft
 
 
 def checkpoint_draft():

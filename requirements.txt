@@ -1,2 +1,0 @@
-streamlit>=1.40,<2
-pydantic>=2.9,<3

@@ -8,7 +8,7 @@ import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
-from analysis_backend import infer, resolve_ocr_quote
+from src.analysis_backend import infer, resolve_ocr_quote
 
 TOPICS = ("시작 시점", "부위", "양상", "강도", "악화·완화 요인", "동반 증상", "일상 영향")
 Topic = Literal["시작 시점", "부위", "양상", "강도", "악화·완화 요인", "동반 증상", "일상 영향"]

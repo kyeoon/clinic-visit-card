@@ -2,8 +2,8 @@ import unittest
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
-import storage
-from analysis_backend import DocumentGuidance, CardReview, suggest_document_questions
+from src import storage
+from src.analysis_backend import DocumentGuidance, CardReview, suggest_document_questions
 
 DOC = '우측 손목건초염 의증\n손목 사용 제한 및 보조기 착용 등 보존적 치료를 요함\n2주 후재진하여 증상경과 확인 예정.'
 
@@ -21,7 +21,7 @@ class GuidanceTests(unittest.TestCase):
         )
 
     def test_grounded_guidance(self):
-        with patch('analysis_backend.infer', side_effect=[self.draft(), CardReview(valid=True, issues=[])]):
+        with patch('src.analysis_backend.infer', side_effect=[self.draft(), CardReview(valid=True, issues=[])]):
             result = suggest_document_questions(DOC, [])
         self.assertEqual(len(result.suggestions), 1)
         self.assertIn('의증', result.findings[0].evidence)
@@ -29,25 +29,25 @@ class GuidanceTests(unittest.TestCase):
     def test_unsupported_quote_rejected(self):
         draft = self.draft()
         draft.suggestions[0].evidence = '회복 기간 3~7일'
-        with patch('analysis_backend.infer', return_value=draft):
+        with patch('src.analysis_backend.infer', return_value=draft):
             with self.assertRaises(ValueError):
                 suggest_document_questions(DOC, [])
 
     def test_existing_question_removed(self):
         draft = self.draft()
-        with patch('analysis_backend.infer', side_effect=[draft, CardReview(valid=True, issues=[])]):
+        with patch('src.analysis_backend.infer', side_effect=[draft, CardReview(valid=True, issues=[])]):
             result = suggest_document_questions(DOC, [{'text': draft.suggestions[0].text}])
         self.assertEqual(result.suggestions, [])
 
     def test_new_suggestion_requires_an_explanation_for_the_same_source(self):
         draft = self.draft()
         draft.findings.pop()
-        with patch('analysis_backend.infer', return_value=draft):
+        with patch('src.analysis_backend.infer', return_value=draft):
             with self.assertRaisesRegex(ValueError, "같은 원문"):
                 suggest_document_questions(DOC, [])
 
     def test_failed_relevance_review_rejected(self):
-        with patch('analysis_backend.infer', side_effect=[self.draft(), CardReview(valid=False, issues=['중복'])]):
+        with patch('src.analysis_backend.infer', side_effect=[self.draft(), CardReview(valid=False, issues=['중복'])]):
             with self.assertRaises(ValueError):
                 suggest_document_questions(DOC, [])
 

@@ -1,21 +1,21 @@
 import os
 from pathlib import Path
-from openrouter_backend import MODEL, openrouter_key, fallback_key
+from src.openrouter_backend import MODEL, openrouter_key, fallback_key
 from uuid import uuid4
-from preview import render_preview, check_model
+from src.preview import render_preview, check_model
 from copy import deepcopy
 import re
 from html import escape
 
 import streamlit as st
 
-from analysis_backend import analyze_conversation, has_memo_instruction_echo, match_document, memo_lines
-from ocr_backend import read_image
-from storage import session_db, load_card, save_card, list_cards, list_drafts, delete_draft, store_document
-from drafts_ui import checkpoint_draft, resume_draft
-from card_export import export_html
-from chat_ui import render_interview, render_followup
-from analysis_backend import suggest_document_questions
+from src.analysis_backend import analyze_conversation, has_memo_instruction_echo, match_document, memo_lines
+from src.ocr_backend import read_image
+from src.storage import session_db, load_card, save_card, list_cards, list_drafts, delete_draft, store_document
+from src.drafts_ui import checkpoint_draft, resume_draft
+from src.card_export import export_html
+from src.chat_ui import render_interview, render_followup
+from src.analysis_backend import suggest_document_questions
 
 
 st.set_page_config(page_title="진료실에 가져가는 한 장", layout="centered")

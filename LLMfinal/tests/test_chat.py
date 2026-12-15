@@ -4,9 +4,9 @@ from io import BytesIO
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from unittest.mock import patch
-import storage
-from analysis_backend import CardReview, ModelAnswerError, conversation_turns, infer
-from chat_backend import Citation, FollowupReply, InterviewReply, followup, interview, sources_for, transcript
+from src import storage
+from src.analysis_backend import CardReview, ModelAnswerError, conversation_turns, infer
+from src.chat_backend import Citation, FollowupReply, InterviewReply, followup, interview, sources_for, transcript
 
 
 class ChatTests(unittest.TestCase):
@@ -39,32 +39,32 @@ class ChatTests(unittest.TestCase):
             (HTTPError("http://localhost/api/chat", 404, "not found", None, None), "모델 또는 API 경로"),
         ]
         for error, message in failures:
-            with self.subTest(message=message), patch("analysis_backend.urlopen", side_effect=error):
+            with self.subTest(message=message), patch("src.analysis_backend.urlopen", side_effect=error):
                 with self.assertRaisesRegex(ModelAnswerError, message):
                     infer("상담", {}, InterviewReply)
-        with patch("analysis_backend.urlopen", return_value=BytesIO(b'{"message":{"content":"{}"}}')):
+        with patch("src.analysis_backend.urlopen", return_value=BytesIO(b'{"message":{"content":"{}"}}')):
             with self.assertRaisesRegex(ModelAnswerError, "응답의 형식을 검증하지 못했습니다"):
                 infer("상담", {}, InterviewReply)
 
     def test_validated_quote_is_returned(self):
-        with patch("chat_backend.infer", side_effect=[self.reply(), CardReview(valid=True, issues=[])]):
+        with patch("src.chat_backend.infer", side_effect=[self.reply(), CardReview(valid=True, issues=[])]):
             result = followup(self.card, [{"role": "user", "content": "언제 재진?"}])
         self.assertTrue(result["supported"])
         self.assertEqual(result["citations"][0]["evidence"], "2주 후 재진.")
 
     def test_fake_or_ai_source_abstains(self):
         for reply in [self.reply("3일 쉬세요"), self.reply(source_id="patient:2")]:
-            with patch("chat_backend.infer", return_value=reply) as mock:
+            with patch("src.chat_backend.infer", return_value=reply) as mock:
                 self.assertFalse(followup(self.card, [])["supported"])
                 self.assertEqual(mock.call_count, 1)
 
     def test_real_quote_wrong_meaning_abstains(self):
-        with patch("chat_backend.infer", side_effect=[self.reply(), CardReview(valid=False, issues=["회복 기간과 재진 기간 혼동"])]):
+        with patch("src.chat_backend.infer", side_effect=[self.reply(), CardReview(valid=False, issues=["회복 기간과 재진 기간 혼동"])]):
             self.assertFalse(followup(self.card, [])["supported"])
 
     def test_current_document_used_not_previous_answer(self):
         self.card["document"] = "4주 후 재진."
-        with patch("chat_backend.infer", return_value=self.reply()):
+        with patch("src.chat_backend.infer", return_value=self.reply()):
             self.assertFalse(followup(self.card, [])["supported"])
 
     def test_chat_ui_failure_retry_card_creation_and_isolation(self):
@@ -72,14 +72,14 @@ class ChatTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.object(storage, "DB_PATH", Path(directory)/"cards.db"):
             app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run()
             next(t for t in app.text_area if t.label == "증상이나 궁금한 점").set_value("손목이 아파요")
-            with patch("chat_ui.interview", side_effect=ModelAnswerError("Ollama 서버에 연결할 수 없습니다.")):
+            with patch("src.chat_ui.interview", side_effect=ModelAnswerError("Ollama 서버에 연결할 수 없습니다.")):
                 next(b for b in app.button if b.label == "상담 보내기").click().run()
             self.assertFalse(app.exception)
             self.assertIn("Ollama 서버에 연결할 수 없습니다.", app.error[0].value)
             self.assertEqual(len(app.session_state.interview_messages), 1)
-            with patch("chat_ui.interview", return_value="언제 시작했나요?"):
+            with patch("src.chat_ui.interview", return_value="언제 시작했나요?"):
                 next(b for b in app.button if b.label == "상담 답변 다시 받기").click().run()
-            with patch("chat_ui.analyze_conversation", return_value=("손목 통증", [])):
+            with patch("src.chat_ui.analyze_conversation", return_value=("손목 통증", [])):
                 next(b for b in app.button if b.label == "이 상담으로 진료 카드 만들기").click().run()
             self.assertFalse(app.exception)
             new_id = app.session_state.card["id"]
@@ -87,11 +87,11 @@ class ChatTests(unittest.TestCase):
             app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run()
             self.assertEqual(app.session_state.card["id"], new_id)
             next(t for t in app.text_area if t.label == "기록에 대해 궁금한 점").set_value("며칠 쉬어야 하나요?")
-            with patch("chat_ui.followup", side_effect=ValueError("offline")):
+            with patch("src.chat_ui.followup", side_effect=ValueError("offline")):
                 next(b for b in app.button if b.label == "질문 보내기").click().run()
             self.assertFalse(app.exception)
             self.assertEqual(len(storage.load_card(new_id)["followup_messages"]), 1)
-            with patch("chat_ui.followup", return_value={"answer": "자료가 부족합니다.", "supported": False, "citations": []}):
+            with patch("src.chat_ui.followup", return_value={"answer": "자료가 부족합니다.", "supported": False, "citations": []}):
                 next(b for b in app.button if b.label == "후속 답변 다시 받기").click().run()
             next(b for b in app.button if b.label == "의료진에게 물어볼 질문에 추가").click().run()
             self.assertEqual(len(storage.load_card(new_id)["questions"]), 1)
@@ -115,12 +115,12 @@ class ChatTests(unittest.TestCase):
             self.assertEqual([b.label for b in app.button if str(b.key).startswith("nav_")],
                              ["상담", "진료 카드", "문서"])
             next(t for t in app.text_area if t.label == "증상이나 궁금한 점").set_value(link)
-            with patch("chat_ui.read_shared_chat", return_value=conversation) as read, patch("chat_ui.interview") as interview:
+            with patch("src.chat_ui.read_shared_chat", return_value=conversation) as read, patch("src.chat_ui.interview") as interview:
                 next(b for b in app.button if b.label == "상담 보내기").click().run()
             read.assert_called_once_with(link)
             interview.assert_not_called()
             self.assertEqual(app.text_area(key="conversation_input").value, conversation)
-            with patch("analysis_backend.analyze_conversation", return_value=("손목 통증", [])) as analyze:
+            with patch("src.analysis_backend.analyze_conversation", return_value=("손목 통증", [])) as analyze:
                 next(b for b in app.button if b.label == "진료 준비 카드 만들기").click().run()
             analyze.assert_called_once_with(conversation, live=True)
             self.assertEqual(app.session_state.active_page, "진료 카드")
@@ -131,7 +131,7 @@ class ChatTests(unittest.TestCase):
             app.button(key="nav_상담").click().run()
             app.button(key="nav_문서").click().run()
             self.assertEqual(app.text_area(key="document_input_" + card_id).value, "2주 후 재진.")
-            with patch("analysis_backend.match_document", return_value={}):
+            with patch("src.analysis_backend.match_document", return_value={}):
                 next(b for b in app.button if b.label == "원문 저장").click().run()
                 next(b for b in app.button if b.label == "저장된 문서로 질문 분석").click().run()
             next(b for b in app.button if b.label == "이 문서로 질문하기").click().run()
